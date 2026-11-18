@@ -41,6 +41,14 @@ router.post(
   aiAnalysisController.recalculate
 );
 
+// Analyse this recruiter's unscored applications (small batch per call)
+router.post(
+  "/recruiter/analyze-pending",
+  restrictTo("RECRUITER", "ADMIN"),
+  requireRecruiterTier("PREMIUM"),
+  aiAnalysisController.analyzePending
+);
+
 // Recruiter dashboard
 router.get(
   "/recruiter/all",

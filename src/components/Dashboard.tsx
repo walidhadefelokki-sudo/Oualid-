@@ -456,6 +456,7 @@ export default function Dashboard({
   const [loadingPresentations, setLoadingPresentations] = useState(false);
   const [loadingPreselected, setLoadingPreselected] = useState(false);
   const [loadingAI, setLoadingAI] = useState(false);
+  const [aiPendingCount, setAiPendingCount] = useState(0);
 
   const mapApplicationStatus = (status: ApplicationStatus): string => {
     switch (status) {
@@ -633,47 +634,82 @@ export default function Dashboard({
     return "Match partiel";
   };
 
-  const loadAICandidates = async () => {
+  const mapAnalysesToCandidates = (
+    items: Awaited<ReturnType<typeof aiAnalysisService.getRecruiterAnalyses>>["items"]
+  ): AICandidate[] =>
+    items.map((analysis) => {
+      const { application } = analysis;
+      const { candidate } = application;
+      const user = candidate.user;
+      const match = Math.round(analysis.overallScore ?? 0);
+
+      return {
+        id: application.id,
+        name: `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() || user.email,
+        role: application.job?.title ?? candidate.currentJobTitle ?? "",
+        exp: candidate.yearsExperience
+          ? `${candidate.yearsExperience} years`
+          : "",
+        location: candidate.city ?? candidate.wilaya ?? "",
+        match,
+        category: categorizeMatch(match),
+        summary: analysis.strengths?.[0] ?? "",
+        email: user.email,
+        phone: user.phone ?? "",
+        scores: {
+          exp: Math.round(analysis.experienceScore ?? 0),
+          skills: Math.round(analysis.skillsScore ?? 0),
+          edu: Math.round(analysis.educationScore ?? 0),
+        },
+        strengths: analysis.strengths ?? [],
+        weaknesses: analysis.weaknesses ?? [],
+      };
+    });
+
+  /**
+   * Loads the scored candidates, then scores any application that has no
+   * percentage yet (new applications, or ones saved at 0% by the old
+   * analysis) and refreshes the list as results come in.
+   *
+   * `retryFailed` is set by the Refresh button so a failed analysis can be
+   * tried again on request without being retried forever automatically.
+   */
+  const loadAICandidates = async (retryFailed = false) => {
     try {
       setLoadingAI(true);
 
-      const { items } = await aiAnalysisService.getRecruiterAnalyses();
+      const first = await aiAnalysisService.getRecruiterAnalyses();
+      setAiCandidates(mapAnalysesToCandidates(first.items));
+      setLoadingAI(false);
 
-      const mapped: AICandidate[] = items.map((analysis) => {
-        const { application } = analysis;
-        const { candidate } = application;
-        const user = candidate.user;
-        const match = Math.round(analysis.overallScore ?? 0);
+      let remaining = first.pendingCount ?? 0;
+      if (remaining <= 0 && !retryFailed) return;
 
-        return {
-          id: application.id,
-          name: `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim(),
-          role: application.job?.title ?? candidate.currentJobTitle ?? "",
-          exp: candidate.yearsExperience
-            ? `${candidate.yearsExperience} years`
-            : "",
-          location: candidate.city ?? candidate.wilaya ?? "",
-          match,
-          category: categorizeMatch(match),
-          summary: analysis.strengths?.[0] ?? "",
-          email: user.email,
-          phone: user.phone ?? "",
-          scores: {
-            exp: Math.round(analysis.experienceScore ?? 0),
-            skills: Math.round(analysis.skillsScore ?? 0),
-            edu: Math.round(analysis.educationScore ?? 0),
-          },
-          strengths: analysis.strengths ?? [],
-          weaknesses: analysis.weaknesses ?? [],
-        };
-      });
+      setAiPendingCount(remaining);
 
-      setAiCandidates(mapped);
+      // Each call scores a small batch inside the server's time limit. Stop
+      // when nothing is left, or when a whole batch made no progress (so a CV
+      // that cannot be read does not loop for ever).
+      let stalls = 0;
+      for (let round = 0; round < 40; round++) {
+        const result = await aiAnalysisService.analyzePending(retryFailed);
+
+        if (result.processed === 0) break;
+
+        stalls = result.succeeded === 0 ? stalls + 1 : 0;
+        remaining = result.remaining;
+        setAiPendingCount(remaining);
+
+        const refreshed = await aiAnalysisService.getRecruiterAnalyses();
+        setAiCandidates(mapAnalysesToCandidates(refreshed.items));
+
+        if (remaining <= 0 || stalls >= 2) break;
+      }
     } catch (error) {
       console.error("Failed to load AI candidates:", error);
-      setAiCandidates([]);
     } finally {
       setLoadingAI(false);
+      setAiPendingCount(0);
     }
   };
 
@@ -3732,7 +3768,8 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
               candidates={aiCandidates}
               recruiterPlan={recruiterTier}
               loading={loadingAI}
-              onRefresh={loadAICandidates}
+              onRefresh={() => loadAICandidates(true)}
+              analyzingCount={aiPendingCount}
               onOpenCandidate={handleOpenCandidate}
             />
           );

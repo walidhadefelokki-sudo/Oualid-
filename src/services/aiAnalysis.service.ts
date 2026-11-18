@@ -50,7 +50,26 @@ class AIAnalysisService {
 
     return response.data as {
       items: AIAnalysis[];
+      /** Applications that still have no valid score. */
+      pendingCount: number;
       pagination: { total: number; page: number; limit: number; pages: number };
+    };
+  }
+
+  /**
+   * Recruiter: analyse one small batch of unscored applications. Call again
+   * while `remaining` is above 0.
+   */
+  async analyzePending(retryFailed = false) {
+    const response = await api.post("/ai-analysis/recruiter/analyze-pending", {
+      retryFailed,
+    });
+
+    return response.data.data as {
+      processed: number;
+      succeeded: number;
+      failed: number;
+      remaining: number;
     };
   }
 

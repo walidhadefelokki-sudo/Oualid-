@@ -93,7 +93,11 @@ const withTimeout = async <T>(work: Promise<T>, ms: number): Promise<T> => {
  * an error for a reason that has nothing to do with them. Two extra attempts
  * clear almost all of it.
  */
-export async function askAI(prompt: string): Promise<string> {
+export async function askAI(
+  prompt: string,
+  options: { json?: boolean } = {}
+): Promise<string> {
+  const jsonMode = options.json === true;
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   const remaining = () => deadline - Date.now();
 
@@ -109,7 +113,12 @@ export async function askAI(prompt: string): Promise<string> {
 
     try {
       const response = await withTimeout(
-        ai.models.generateContent({ model: MODEL, contents: prompt }),
+        ai.models.generateContent({
+          model: MODEL,
+          contents: prompt,
+          // Ask for JSON outright rather than hoping the model complies.
+          config: jsonMode ? { responseMimeType: "application/json" } : undefined,
+        }),
         budget
       );
 

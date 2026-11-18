@@ -50,6 +50,8 @@ interface Props {
   candidates: AICandidate[];
   recruiterPlan: "free" | "paid" | "corporate";
   loading?: boolean;
+  /** Applications currently being scored by the AI (0 = none). */
+  analyzingCount?: number;
 
   onRefresh?: () => void;
   onOpenCandidate?: (candidate: AICandidate) => void;
@@ -83,6 +85,7 @@ const AIFilterResults: React.FC<Props> = ({
   candidates,
   recruiterPlan,
   loading = false,
+  analyzingCount = 0,
   onRefresh,
   onOpenCandidate,
 }) => {
@@ -221,7 +224,7 @@ const AIFilterResults: React.FC<Props> = ({
         <div className="flex items-center gap-3">
 
           <button
-            onClick={onRefresh}
+            onClick={() => onRefresh?.()}
             className="flex items-center gap-2 rounded-2xl bg-slate-900 px-5 py-3 font-bold text-white transition hover:bg-indigo-600"
           >
             <RefreshCw size={18} />
@@ -231,6 +234,18 @@ const AIFilterResults: React.FC<Props> = ({
         </div>
 
       </div>
+
+      {analyzingCount > 0 && (
+        <div className="flex items-center gap-3 rounded-2xl border border-indigo-100 bg-indigo-50 px-5 py-4 text-indigo-700">
+          <RefreshCw size={18} className="animate-spin" />
+          <span className="font-semibold">
+            Analyse IA en cours : {analyzingCount} candidature
+            {analyzingCount > 1 ? "s" : ""} restante
+            {analyzingCount > 1 ? "s" : ""}. Les pourcentages apparaissent au
+            fur et à mesure.
+          </span>
+        </div>
+      )}
 
       {/* =============================================================== */}
       {/* STATS                                                          */}

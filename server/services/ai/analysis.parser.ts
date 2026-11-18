@@ -1,6 +1,6 @@
 import { AppError } from "../../middleware/error.middleware";
 
-interface AIAnalysisResult {
+export interface AIAnalysisResult {
   overallScore: number;
   skillsScore: number;
   experienceScore: number;
@@ -15,83 +15,104 @@ interface AIAnalysisResult {
   recommendations: string[];
 }
 
-export function parseAnalysis(
-  response: string
-): AIAnalysisResult {
+/** Weights used only when the model omits overallScore but gives the parts. */
+const OVERALL_WEIGHTS = {
+  skillsScore: 0.4,
+  experienceScore: 0.3,
+  educationScore: 0.15,
+  languageScore: 0.15,
+} as const;
 
-  if (!response) {
-    throw new AppError(
-      "Empty AI response.",
-      500
-    );
-  }
+/** The first complete JSON object in the text, ignoring fences and chatter. */
+function extractJson(response: string): any {
+  const cleaned = response
+    .replace(/```json/gi, "")
+    .replace(/```/g, "")
+    .trim();
 
   try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start === -1 || end <= start) throw new Error("No JSON object found");
+    return JSON.parse(cleaned.slice(start, end + 1));
+  }
+}
 
-    // Remove markdown code fences
-    const cleaned = response
-      .replace(/```json/gi, "")
-      .replace(/```/g, "")
-      .trim();
+/** A 0-100 integer, or null when the model gave nothing usable. */
+function toScore(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = typeof value === "string" ? parseFloat(value.replace("%", "")) : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
 
-    const parsed = JSON.parse(cleaned);
+const toList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.map((v) => String(v).trim()).filter(Boolean)
+    : [];
 
-    return {
-
-      overallScore:
-        Number(parsed.overallScore ?? 0),
-
-      skillsScore:
-        Number(parsed.skillsScore ?? 0),
-
-      experienceScore:
-        Number(parsed.experienceScore ?? 0),
-
-      educationScore:
-        Number(parsed.educationScore ?? 0),
-
-      languageScore:
-        Number(parsed.languageScore ?? 0),
-
-      extractedSkills:
-        Array.isArray(parsed.extractedSkills)
-          ? parsed.extractedSkills
-          : [],
-
-      extractedLanguages:
-        Array.isArray(parsed.extractedLanguages)
-          ? parsed.extractedLanguages
-          : [],
-
-      strengths:
-        Array.isArray(parsed.strengths)
-          ? parsed.strengths
-          : [],
-
-      weaknesses:
-        Array.isArray(parsed.weaknesses)
-          ? parsed.weaknesses
-          : [],
-
-      recommendations:
-        Array.isArray(parsed.recommendations)
-          ? parsed.recommendations
-          : [],
-
-    };
-
-  } catch (error) {
-
-    console.error(
-      "AI Parser Error:",
-      error
-    );
-
-    throw new AppError(
-      "Invalid AI response format.",
-      500
-    );
-
+export function parseAnalysis(response: string): AIAnalysisResult {
+  if (!response) {
+    throw new AppError("Empty AI response.", 500);
   }
 
+  let parsed: any;
+  try {
+    parsed = extractJson(response);
+  } catch (error) {
+    console.error("AI Parser Error:", error, response.slice(0, 300));
+    throw new AppError("Invalid AI response format.", 500);
+  }
+
+  const skills = toScore(parsed.skillsScore);
+  const experience = toScore(parsed.experienceScore);
+  const education = toScore(parsed.educationScore);
+  const language = toScore(parsed.languageScore);
+
+  // `score` / `match` are accepted because that is what the old prompt asked
+  // for: reading only `overallScore` is what pinned every candidate at 0%.
+  let overall =
+    toScore(parsed.overallScore) ??
+    toScore(parsed.score) ??
+    toScore(parsed.match) ??
+    toScore(parsed.matchScore);
+
+  if (overall === null) {
+    const parts = (
+      Object.keys(OVERALL_WEIGHTS) as (keyof typeof OVERALL_WEIGHTS)[]
+    ).map((key) => ({
+      value: { skillsScore: skills, experienceScore: experience, educationScore: education, languageScore: language }[key],
+      weight: OVERALL_WEIGHTS[key],
+    }));
+    const present = parts.filter((p) => p.value !== null);
+    if (present.length) {
+      const weight = present.reduce((s, p) => s + p.weight, 0);
+      overall = Math.round(
+        present.reduce((s, p) => s + (p.value as number) * p.weight, 0) / weight
+      );
+    }
+  }
+
+  // Refuse rather than save a fabricated 0: a missing score must read as
+  // "not analysed" (and be retried), never as a 0% match.
+  if (overall === null) {
+    console.error("AI response had no usable score:", response.slice(0, 300));
+    throw new AppError("The AI response did not contain a score.", 500);
+  }
+
+  return {
+    overallScore: overall,
+    skillsScore: skills ?? overall,
+    experienceScore: experience ?? overall,
+    educationScore: education ?? overall,
+    languageScore: language ?? overall,
+
+    extractedSkills: toList(parsed.extractedSkills ?? parsed.matchedSkills),
+    extractedLanguages: toList(parsed.extractedLanguages),
+    strengths: toList(parsed.strengths),
+    weaknesses: toList(parsed.weaknesses),
+    recommendations: toList(parsed.recommendations),
+  };
 }

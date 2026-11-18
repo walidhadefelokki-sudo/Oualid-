@@ -17,14 +17,20 @@ class AIAnalysisService {
   // Build Prompt
   // ============================================================
 
-  private createPrompt(
-    jobTitle: string,
-    jobDescription: string,
-    cvText: string
-  ) {
+  private createPrompt(job: any, cvText: string) {
+    const skills: { required: boolean; skill: { name: string } }[] =
+      job.skills ?? [];
+
     return buildPrompt({
-      jobTitle,
-      jobDescription,
+      jobTitle: job.title,
+      jobDescription: job.description,
+      jobRequirements: {
+        requiredSkills: skills.filter((s) => s.required).map((s) => s.skill.name),
+        optionalSkills: skills.filter((s) => !s.required).map((s) => s.skill.name),
+        experienceLevel: job.experienceLevel,
+        contractType: job.type,
+        location: [job.wilaya, job.location].filter(Boolean).join(", ") || null,
+      },
       cvText,
     });
   }
@@ -158,7 +164,11 @@ class AIAnalysisService {
 
           candidate: true,
 
-          job: true,
+          job: {
+            include: {
+              skills: { include: { skill: true } },
+            },
+          },
 
           cv: true,
 
@@ -272,13 +282,8 @@ class AIAnalysisService {
 
       const prompt =
         this.createPrompt(
-
-          application.job.title,
-
-          application.job.description,
-
+          application.job,
           cvText
-
         );
 
       // ---------------------------------------
@@ -286,7 +291,7 @@ class AIAnalysisService {
       // ---------------------------------------
 
       const aiResponse =
-        await askAI(prompt);
+        await askAI(prompt, { json: true });
 
       // ---------------------------------------
       // Parse JSON
@@ -457,6 +462,8 @@ class AIAnalysisService {
 
           where: {
 
+            status: AIAnalysisStatus.COMPLETED,
+
             application: {
 
               recruiterId:
@@ -502,6 +509,8 @@ class AIAnalysisService {
 
           where: {
 
+            status: AIAnalysisStatus.COMPLETED,
+
             application: {
 
               recruiterId:
@@ -515,9 +524,18 @@ class AIAnalysisService {
 
       ]);
 
+    const pendingCount =
+      await prisma.application.count({
+        where: this.needsAnalysisWhere(
+          recruiter.recruiterProfile.id
+        ),
+      });
+
     return {
 
       items,
+
+      pendingCount,
 
       pagination: {
 
@@ -670,6 +688,152 @@ class AIAnalysisService {
 
       lowestAnalysis: lowest,
 
+    };
+
+  }
+
+  // ============================================================
+  // Applications that still need a (valid) analysis
+  // ============================================================
+
+  /**
+   * Applications of this recruiter with a CV but no usable score.
+   *
+   * Three situations leave a candidate without a percentage:
+   *  - no analysis row at all. The analysis is started in the background when
+   *    the candidate applies, but a serverless function is frozen as soon as
+   *    it has answered, so that background work often never finishes;
+   *  - a PENDING row, or a PROCESSING one that has not moved for minutes
+   *    (the function was killed half way);
+   *  - a COMPLETED row whose scores are all 0 — what the old prompt/parser
+   *    mismatch saved for every candidate. A genuine analysis never scores
+   *    every axis at exactly 0, so these are safe to redo.
+   *
+   * FAILED rows are only included when explicitly asked for, otherwise a CV
+   * that can never be read (a legacy .doc, say) would be retried forever.
+   */
+  private needsAnalysisWhere(
+    recruiterProfileId: string,
+    retryFailed = false
+  ) {
+
+    const staleBefore =
+      new Date(Date.now() - 3 * 60 * 1000);
+
+    const states: any[] = [
+
+      { aianalysis: { is: null } },
+
+      { aianalysis: { is: { status: AIAnalysisStatus.PENDING } } },
+
+      {
+        aianalysis: {
+          is: {
+            status: AIAnalysisStatus.PROCESSING,
+            updatedAt: { lt: staleBefore },
+          },
+        },
+      },
+
+      {
+        aianalysis: {
+          is: {
+            status: AIAnalysisStatus.COMPLETED,
+            OR: [
+              { overallScore: null },
+              {
+                overallScore: 0,
+                skillsScore: { in: [0] },
+                experienceScore: { in: [0] },
+                educationScore: { in: [0] },
+              },
+            ],
+          },
+        },
+      },
+
+    ];
+
+    if (retryFailed) {
+      states.push({
+        aianalysis: { is: { status: AIAnalysisStatus.FAILED } },
+      });
+    }
+
+    return {
+      recruiterId: recruiterProfileId,
+      cvId: { not: null },
+      OR: states,
+    } as const;
+
+  }
+
+  /**
+   * Analyses a small batch of the recruiter's unscored applications.
+   *
+   * Bounded on purpose: each call to the model takes 10-20s and the whole
+   * request has to fit in the platform's 60s ceiling, so the client calls this
+   * repeatedly until `remaining` reaches 0.
+   */
+  async analyzePending(
+    recruiterUserId: string,
+    options: { batchSize?: number; retryFailed?: boolean } = {}
+  ) {
+
+    const { batchSize = 3, retryFailed = false } = options;
+
+    const recruiter =
+      await prisma.user.findUnique({
+        where: { id: recruiterUserId },
+        include: { recruiterProfile: true },
+      });
+
+    if (!recruiter?.recruiterProfile) {
+      throw new AppError("Recruiter profile not found.", 404);
+    }
+
+    const where =
+      this.needsAnalysisWhere(
+        recruiter.recruiterProfile.id,
+        retryFailed
+      );
+
+    const batch =
+      await prisma.application.findMany({
+        where,
+        select: { id: true },
+        orderBy: { appliedAt: "desc" },
+        take: batchSize,
+      });
+
+    const results = await Promise.allSettled(
+      batch.map((a) => this.analyzeApplication(a.id))
+    );
+
+    const succeeded =
+      results.filter((r) => r.status === "fulfilled").length;
+
+    results.forEach((r, i) => {
+      if (r.status === "rejected") {
+        console.error(
+          `AI analysis failed for application ${batch[i].id}:`,
+          r.reason
+        );
+      }
+    });
+
+    const remaining =
+      await prisma.application.count({
+        where: this.needsAnalysisWhere(
+          recruiter.recruiterProfile.id
+        ),
+      });
+
+    return {
+      processed: batch.length,
+      succeeded,
+      failed: batch.length - succeeded,
+      remaining,
     };
 
   }

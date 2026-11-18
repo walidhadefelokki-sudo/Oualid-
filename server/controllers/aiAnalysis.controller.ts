@@ -136,6 +136,35 @@ class AIAnalysisController {
   }
 
   // ============================================================
+  // Analyse the recruiter's unscored applications (one small batch)
+  // ============================================================
+
+  async analyzePending(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ) {
+
+    try {
+
+      const result =
+        await aiAnalysisService.analyzePending(
+          req.user!.id,
+          { retryFailed: req.body?.retryFailed === true }
+        );
+
+      res.status(200).json({
+        success: true,
+        data: result,
+      });
+
+    } catch (error) {
+      next(error);
+    }
+
+  }
+
+  // ============================================================
   // Recalculate Analysis
   // ============================================================
 

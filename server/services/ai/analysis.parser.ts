@@ -2,10 +2,19 @@ import { AppError } from "../../middleware/error.middleware";
 
 export interface AIAnalysisResult {
   overallScore: number;
-  skillsScore: number;
-  experienceScore: number;
-  educationScore: number;
-  languageScore: number;
+  /**
+   * Null means "no basis to judge this axis", not "scored zero".
+   *
+   * An offer that declares no skills gives the model nothing to measure a
+   * skills match against. Saving that as 0 told the recruiter the candidate
+   * had none of the required skills, which is a different — and false —
+   * statement. The columns are nullable, so the distinction survives to the
+   * screen, where a null renders as "—".
+   */
+  skillsScore: number | null;
+  experienceScore: number | null;
+  educationScore: number | null;
+  languageScore: number | null;
 
   extractedSkills: string[];
   extractedLanguages: string[];
@@ -104,10 +113,12 @@ export function parseAnalysis(response: string): AIAnalysisResult {
 
   return {
     overallScore: overall,
-    skillsScore: skills ?? overall,
-    experienceScore: experience ?? overall,
-    educationScore: education ?? overall,
-    languageScore: language ?? overall,
+    // Kept as given. These used to fall back to `overall`, which printed a
+    // skills match the model never claimed to have measured.
+    skillsScore: skills,
+    experienceScore: experience,
+    educationScore: education,
+    languageScore: language,
 
     extractedSkills: toList(parsed.extractedSkills ?? parsed.matchedSkills),
     extractedLanguages: toList(parsed.extractedLanguages),

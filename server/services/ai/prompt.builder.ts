@@ -55,6 +55,21 @@ SCORING RULES
 - Use the full range: a clearly unrelated CV is below 25, a strong fit is above 80.
 - Write strengths, weaknesses and recommendations in the same language as the job offer.
 
+WHEN THE OFFER IS THIN
+Many offers list no skills and carry only a one-line description. That is a
+gap in the OFFER, not a fault in the candidate, and it must not be scored as
+though the candidate failed a requirement.
+- If the offer does not state a requirement for an axis, judge that axis
+  against what the job TITLE and DESCRIPTION reasonably imply for such a role.
+  A CV that plainly suits the role scores well even when the offer spells
+  nothing out.
+- Score an axis 0 only when the CV genuinely shows nothing for it. "The offer
+  did not ask" is never a reason for 0.
+- If an axis cannot be judged at all, return null for that axis rather than 0,
+  and leave it out of overallScore. A null means "no basis to judge"; a 0
+  means "judged, and nothing matches". They are different answers.
+- overallScore must reflect only the axes you could actually judge.
+
 Return ONLY valid JSON, with exactly these keys:
 
 {

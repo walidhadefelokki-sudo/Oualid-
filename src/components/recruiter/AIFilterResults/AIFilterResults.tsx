@@ -30,20 +30,36 @@ export interface AICandidate {
   role: string;
   exp: string;
   location: string;
-  match: number;
+  /**
+   * Null means the application has no score yet — not a 0% match.
+   *
+   * It used to be `number`, filled with `?? 0`, so an analysis that had
+   * failed or had not run told the recruiter the candidate was a 0% fit.
+   * That is a confident wrong answer about a real person, and it is what
+   * "the percentages are stuck at 0" was.
+   */
+  match: number | null;
   category: string;
   summary: string;
   email: string;
   phone: string;
 
+  /** Null on an axis the offer gave no basis to judge. */
   scores: {
-    exp: number;
-    skills: number;
-    edu: number;
+    exp: number | null;
+    skills: number | null;
+    edu: number | null;
   };
 
   strengths: string[];
   weaknesses: string[];
+}
+
+/** An offer the AI has too little to judge against, and why. */
+export interface ThinOffer {
+  id: string;
+  title: string;
+  reasons: string[];
 }
 
 interface Props {
@@ -52,6 +68,13 @@ interface Props {
   loading?: boolean;
   /** Applications currently being scored by the AI (0 = none). */
   analyzingCount?: number;
+  /**
+   * Offers with no declared skills or a description too short to describe a
+   * role. Their candidates score low whoever they are, so the screen says
+   * which offers need filling in rather than leaving the recruiter to read
+   * the low percentages as a broken feature.
+   */
+  thinOffers?: ThinOffer[];
 
   onRefresh?: () => void;
   onOpenCandidate?: (candidate: AICandidate) => void;
@@ -86,6 +109,7 @@ const AIFilterResults: React.FC<Props> = ({
   recruiterPlan,
   loading = false,
   analyzingCount = 0,
+  thinOffers = [],
   onRefresh,
   onOpenCandidate,
 }) => {
@@ -122,13 +146,23 @@ const AIFilterResults: React.FC<Props> = ({
       );
     }
 
+    /* Unscored candidates sort to the bottom either way. Treating null as 0
+       would put them top of "plus faible match", as if they were the worst
+       fits rather than the ones not yet judged. */
+    const byMatch = (dir: 1 | -1) => (a: AICandidate, b: AICandidate) => {
+      if (a.match === null && b.match === null) return 0;
+      if (a.match === null) return 1;
+      if (b.match === null) return -1;
+      return (a.match - b.match) * dir;
+    };
+
     switch (sortBy) {
       case "Meilleur match":
-        list.sort((a, b) => b.match - a.match);
+        list.sort(byMatch(-1));
         break;
 
       case "Plus faible match":
-        list.sort((a, b) => a.match - b.match);
+        list.sort(byMatch(1));
         break;
 
       case "Plus expérimenté":
@@ -166,23 +200,27 @@ const AIFilterResults: React.FC<Props> = ({
   /*                                STATS                                   */
   /* ---------------------------------------------------------------------- */
 
-  const excellent = candidates.filter(
-    (c) => c.match >= 90
-  ).length;
+  /* Only candidates the AI actually scored count towards these figures.
+   *
+   * An unscored application used to arrive as 0 and was averaged in, which
+   * dragged the headline "match moyen" down towards zero and made a working
+   * analysis look broken. */
+  const scored = candidates.filter(
+    (c): c is AICandidate & { match: number } => c.match !== null
+  );
+
+  const unscored = candidates.length - scored.length;
+
+  const excellent = scored.filter((c) => c.match >= 90).length;
 
   const average =
-    candidates.length === 0
-      ? 0
+    scored.length === 0
+      ? null
       : Math.round(
-          candidates.reduce(
-            (sum, c) => sum + c.match,
-            0
-          ) / candidates.length
+          scored.reduce((sum, c) => sum + c.match, 0) / scored.length
         );
 
-  const interviewReady = candidates.filter(
-    (c) => c.match >= 80
-  ).length;
+  const interviewReady = scored.filter((c) => c.match >= 80).length;
 
   /* ---------------------------------------------------------------------- */
   /*                                 UI                                     */
@@ -247,6 +285,49 @@ const AIFilterResults: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Why the percentages are low, when the reason is the advert rather
+          than the candidates. Scoring already treats an unstated requirement
+          as "not asked" instead of a failure, but nothing can match a CV
+          against detail the offer never gave. */}
+      {thinOffers.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-amber-900">
+          <div className="flex items-start gap-3">
+            <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <p className="font-bold">
+                {thinOffers.length === 1
+                  ? "Une de vos offres donne peu d'éléments à l'IA"
+                  : `${thinOffers.length} de vos offres donnent peu d'éléments à l'IA`}
+              </p>
+              <p className="mt-1 text-sm">
+                Le score mesure l&apos;adéquation entre un CV et ce que
+                l&apos;offre demande. Sans compétences déclarées ni
+                description détaillée, les pourcentages restent bas quels que
+                soient les candidats.
+              </p>
+              <ul className="mt-3 space-y-1.5 text-sm">
+                {thinOffers.map((offer) => (
+                  <li key={offer.id} className="break-words">
+                    <span className="font-bold">{offer.title}</span>
+                    {" — "}
+                    {[
+                      offer.reasons.includes("no-skills")
+                        ? "aucune compétence déclarée"
+                        : null,
+                      offer.reasons.includes("short-description")
+                        ? "description trop courte"
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* =============================================================== */}
       {/* STATS                                                          */}
       {/* =============================================================== */}
@@ -273,7 +354,7 @@ const AIFilterResults: React.FC<Props> = ({
 
         <StatCard
           title="Match moyen"
-          value={`${average}%`}
+          value={average === null ? "—" : `${average}%`}
           icon={<TrendingUp size={24} />}
         />
 
@@ -472,18 +553,26 @@ const AIFilterResults: React.FC<Props> = ({
 
                           <div className="h-3 w-32 overflow-hidden rounded-full bg-slate-200">
 
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-indigo-600"
-                              style={{
-                                width: `${candidate.match}%`,
-                              }}
-                            />
+                            {candidate.match !== null && (
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-indigo-600"
+                                style={{
+                                  width: `${candidate.match}%`,
+                                }}
+                              />
+                            )}
 
                           </div>
 
-                          <span className="font-black text-indigo-700">
-                            {candidate.match}%
-                          </span>
+                          {candidate.match === null ? (
+                            <span className="text-sm font-bold text-slate-400">
+                              Non analysé
+                            </span>
+                          ) : (
+                            <span className="font-black text-indigo-700">
+                              {candidate.match}%
+                            </span>
+                          )}
 
                         </div>
 
@@ -650,14 +739,28 @@ const AIFilterResults: React.FC<Props> = ({
 
                                   <div className="rounded-2xl bg-white p-5 shadow-sm border">
 
-                                    {candidate.match >= 90 && (
-                                      <div className="flex items-center gap-2 text-emerald-600 font-bold">
-                                        <CheckCircle2 size={18} />
-                                        Excellent candidat
+                                    {/* No score, no recommendation. Advising
+                                        "à garder en réserve" off a match the
+                                        AI never produced is a verdict on a
+                                        person drawn from nothing. */}
+                                    {candidate.match === null && (
+                                      <div className="flex items-center gap-2 font-bold text-slate-500">
+                                        <AlertTriangle size={18} />
+                                        Pas encore analysé — relancez
+                                        l&apos;analyse pour obtenir un score
                                       </div>
                                     )}
 
-                                    {candidate.match >= 75 &&
+                                    {candidate.match !== null &&
+                                      candidate.match >= 90 && (
+                                        <div className="flex items-center gap-2 text-emerald-600 font-bold">
+                                          <CheckCircle2 size={18} />
+                                          Excellent candidat
+                                        </div>
+                                      )}
+
+                                    {candidate.match !== null &&
+                                      candidate.match >= 75 &&
                                       candidate.match < 90 && (
                                         <div className="flex items-center gap-2 text-blue-600 font-bold">
                                           <Star size={18} />
@@ -665,12 +768,13 @@ const AIFilterResults: React.FC<Props> = ({
                                         </div>
                                       )}
 
-                                    {candidate.match < 75 && (
-                                      <div className="flex items-center gap-2 text-amber-600 font-bold">
-                                        <AlertTriangle size={18} />
-                                        À garder en réserve
-                                      </div>
-                                    )}
+                                    {candidate.match !== null &&
+                                      candidate.match < 75 && (
+                                        <div className="flex items-center gap-2 text-amber-600 font-bold">
+                                          <AlertTriangle size={18} />
+                                          À garder en réserve
+                                        </div>
+                                      )}
 
                                   </div>
 
@@ -812,12 +916,16 @@ const AIFilterResults: React.FC<Props> = ({
 
                   <div className="text-right">
 
-                    <div className="text-3xl font-black text-indigo-700">
-                      {candidate.match}%
-                    </div>
+                    {candidate.match === null ? (
+                      <div className="text-lg font-black text-slate-400">—</div>
+                    ) : (
+                      <div className="text-3xl font-black text-indigo-700">
+                        {candidate.match}%
+                      </div>
+                    )}
 
                     <div className="text-xs text-slate-500">
-                      Match IA
+                      {candidate.match === null ? "Non analysé" : "Match IA"}
                     </div>
 
                   </div>
@@ -826,12 +934,14 @@ const AIFilterResults: React.FC<Props> = ({
 
                 <div className="mt-5 h-3 overflow-hidden rounded-full bg-slate-200">
 
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-indigo-600"
-                    style={{
-                      width: `${candidate.match}%`,
-                    }}
-                  />
+                  {candidate.match !== null && (
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-indigo-600"
+                      style={{
+                        width: `${candidate.match}%`,
+                      }}
+                    />
+                  )}
 
                 </div>
 
@@ -1006,9 +1116,17 @@ const StatCard: React.FC<StatCardProps> = ({
 
 interface InfoBarProps {
   title: string;
-  value: number;
+  /** Null when the offer gave no basis to judge this axis. */
+  value: number | null;
 }
 
+/**
+ * One axis of the match.
+ *
+ * A null axis shows an empty track and an em dash rather than a bar at zero:
+ * "we could not judge this" and "this scored nothing" look identical as an
+ * empty bar, and only one of them is a judgement of the candidate.
+ */
 const InfoBar: React.FC<InfoBarProps> = ({
   title,
   value,
@@ -1019,20 +1137,22 @@ const InfoBar: React.FC<InfoBarProps> = ({
 
       <span>{title}</span>
 
-      <span className="font-bold">
-        {value}%
+      <span className={value === null ? "font-bold text-slate-400" : "font-bold"}>
+        {value === null ? "—" : `${value}%`}
       </span>
 
     </div>
 
     <div className="h-2 overflow-hidden rounded-full bg-slate-200">
 
-      <div
-        className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-indigo-600"
-        style={{
-          width: `${value}%`,
-        }}
-      />
+      {value !== null && (
+        <div
+          className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-indigo-600"
+          style={{
+            width: `${value}%`,
+          }}
+        />
+      )}
 
     </div>
 

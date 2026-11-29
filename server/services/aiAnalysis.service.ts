@@ -58,20 +58,26 @@ class AIAnalysisService {
 
       status: AIAnalysisStatus.COMPLETED,
 
+      /* Null is stored as null, not flattened to 0.
+       *
+       * These columns are nullable and the difference matters on screen: 0
+       * says "measured, nothing matches", null says "the offer gave nothing
+       * to measure against". Writing 0 for both is what made every axis of a
+       * thin offer read as a flat failure. */
       overallScore:
         analysis.overallScore ?? 0,
 
       skillsScore:
-        analysis.skillsScore ?? 0,
+        analysis.skillsScore ?? null,
 
       experienceScore:
-        analysis.experienceScore ?? 0,
+        analysis.experienceScore ?? null,
 
       educationScore:
-        analysis.educationScore ?? 0,
+        analysis.educationScore ?? null,
 
       languageScore:
-        analysis.languageScore ?? 0,
+        analysis.languageScore ?? null,
 
       extractedSkills:
         analysis.extractedSkills ?? [],
@@ -531,11 +537,18 @@ class AIAnalysisService {
         ),
       });
 
+    const thinOffers =
+      await this.findThinOffers(
+        recruiter.recruiterProfile.id
+      );
+
     return {
 
       items,
 
       pendingCount,
+
+      thinOffers,
 
       pagination: {
 
@@ -551,6 +564,58 @@ class AIAnalysisService {
       },
 
     };
+
+  }
+
+  // ============================================================
+  // Offers the AI has little to work with
+  // ============================================================
+
+  /**
+   * Offers that cannot produce a meaningful match score.
+   *
+   * The model is asked how well a CV fits an offer. When the offer declares
+   * no skills and carries a one-line description, there is almost nothing to
+   * compare against, and every candidate comes back low — which reads to the
+   * recruiter as a broken percentage rather than as a thin advert.
+   *
+   * Returned so the screen can say so. Scoring already treats an unstated
+   * requirement as "not asked" rather than as a failure, but no amount of
+   * careful scoring invents detail the offer never gave.
+   */
+  private async findThinOffers(recruiterProfileId: string) {
+
+    /* Short enough that it cannot describe a role. The three live offers sat
+     * at 48-61 characters — a title restated, not a description. */
+    const MIN_DESCRIPTION = 200;
+
+    const jobs =
+      await prisma.job.findMany({
+        where: {
+          recruiterId: recruiterProfileId,
+          status: "PUBLISHED",
+          // Only offers somebody actually applied to: an advert with no
+          // candidates has no score to explain yet.
+          applications: { some: {} },
+        },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          _count: { select: { skills: true } },
+        },
+      });
+
+    return jobs
+      .map((job) => {
+        const reasons: string[] = [];
+        if (job._count.skills === 0) reasons.push("no-skills");
+        if ((job.description ?? "").trim().length < MIN_DESCRIPTION) {
+          reasons.push("short-description");
+        }
+        return { id: job.id, title: job.title, reasons };
+      })
+      .filter((job) => job.reasons.length > 0);
 
   }
 

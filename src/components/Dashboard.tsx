@@ -273,9 +273,31 @@ interface Job {
   benefits: string[];
   logo: string;
   sector: string;
+  /** Backend enum (JUNIOR, MID, …), decoded for display by EXPERIENCE_LABEL. */
+  experienceLevel?: string | null;
   /** From the backend. Absent on a draft that was never published. */
   publishedAt?: string | null;
 }
+
+/**
+ * One labelled fact in the job dialog's side panel.
+ *
+ * Renders nothing when the offer does not state the fact. A column of "Non
+ * précisé" rows tells the reader only that the form was left blank, and
+ * pushes the facts that do exist off the first screen.
+ */
+const JobFact: React.FC<{ label: string; value?: string | null }> = ({
+  label,
+  value,
+}) =>
+  value ? (
+    <div className="space-y-1">
+      <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest">
+        {label}
+      </p>
+      <p className="text-sm font-bold text-[#173E7D] break-words">{value}</p>
+    </div>
+  ) : null;
 
 interface JobCardProps {
   job: Job;
@@ -457,6 +479,10 @@ export default function Dashboard({
   const [loadingPreselected, setLoadingPreselected] = useState(false);
   const [loadingAI, setLoadingAI] = useState(false);
   const [aiPendingCount, setAiPendingCount] = useState(0);
+  /** Offers the AI has too little to judge against; shown as a notice. */
+  const [thinOffers, setThinOffers] = useState<
+    import('../services/aiAnalysis.service').ThinOffer[]
+  >([]);
 
   const mapApplicationStatus = (status: ApplicationStatus): string => {
     switch (status) {
@@ -511,7 +537,13 @@ export default function Dashboard({
                 role: application.candidate.currentJobTitle ?? "",
                 avatar: user.avatarUrl ?? undefined,
                 status: mapApplicationStatus(application.status),
-                match: Math.round(application.aiScore ?? 0),
+                // Null, not 0: an application the AI has not scored is not a
+                // 0% match. CandidatesSection renders null as "Non analysé".
+                match:
+                  application.aiScore === null ||
+                  application.aiScore === undefined
+                    ? null
+                    : Math.round(application.aiScore),
                 exp: application.candidate.yearsExperience
                   ? `${application.candidate.yearsExperience} ans`
                   : undefined,
@@ -628,11 +660,16 @@ export default function Dashboard({
     }
   };
 
-  const categorizeMatch = (score: number) => {
+  const categorizeMatch = (score: number | null) => {
+    if (score === null) return "Non analysé";
     if (score >= 80) return "Excellent match";
     if (score >= 60) return "Bon match";
     return "Match partiel";
   };
+
+  /** Rounds a score, keeping "not measured" distinct from "measured zero". */
+  const round = (value: number | null | undefined) =>
+    value === null || value === undefined ? null : Math.round(value);
 
   const mapAnalysesToCandidates = (
     items: Awaited<ReturnType<typeof aiAnalysisService.getRecruiterAnalyses>>["items"]
@@ -641,7 +678,13 @@ export default function Dashboard({
       const { application } = analysis;
       const { candidate } = application;
       const user = candidate.user;
-      const match = Math.round(analysis.overallScore ?? 0);
+      /* Null stays null. Rounding `?? 0` reported every unscored or failed
+         analysis as a 0% match — a confident wrong answer about a real
+         person, and what "the percentages are stuck at 0" actually was. */
+      const match =
+        analysis.overallScore === null || analysis.overallScore === undefined
+          ? null
+          : Math.round(analysis.overallScore);
 
       return {
         id: application.id,
@@ -657,9 +700,9 @@ export default function Dashboard({
         email: user.email,
         phone: user.phone ?? "",
         scores: {
-          exp: Math.round(analysis.experienceScore ?? 0),
-          skills: Math.round(analysis.skillsScore ?? 0),
-          edu: Math.round(analysis.educationScore ?? 0),
+          exp: round(analysis.experienceScore),
+          skills: round(analysis.skillsScore),
+          edu: round(analysis.educationScore),
         },
         strengths: analysis.strengths ?? [],
         weaknesses: analysis.weaknesses ?? [],
@@ -680,6 +723,7 @@ export default function Dashboard({
 
       const first = await aiAnalysisService.getRecruiterAnalyses();
       setAiCandidates(mapAnalysesToCandidates(first.items));
+      setThinOffers(first.thinOffers ?? []);
       setLoadingAI(false);
 
       let remaining = first.pendingCount ?? 0;
@@ -702,6 +746,7 @@ export default function Dashboard({
 
         const refreshed = await aiAnalysisService.getRecruiterAnalyses();
         setAiCandidates(mapAnalysesToCandidates(refreshed.items));
+        setThinOffers(refreshed.thinOffers ?? []);
 
         if (remaining <= 0 || stalls >= 2) break;
       }
@@ -2677,6 +2722,10 @@ export default function Dashboard({
     benefits: [],
     logo: job.company?.logo?.url || 'https://images.unsplash.com/photo-1521737711867-e3b97375f902?auto=format&fit=crop&q=80&w=200',
     sector: job.category?.name || '',
+    // Carried through so the details dialog can show the seniority asked
+    // for. It was fetched and then dropped here, which is why the dialog
+    // never mentioned it.
+    experienceLevel: job.experienceLevel ?? null,
     publishedAt: job.publishedAt ?? job.createdAt ?? null,
   });
 
@@ -3770,6 +3819,7 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
               loading={loadingAI}
               onRefresh={() => loadAICandidates(true)}
               analyzingCount={aiPendingCount}
+              thinOffers={thinOffers}
               onOpenCandidate={handleOpenCandidate}
             />
           );
@@ -8704,16 +8754,52 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                       </section>
                     )}
 
+                    {/* The offer's own facts.
+                        This panel used to hold the publication date alone,
+                        while the salary, the seniority, the sector and
+                        whether the job is remote were all loaded and then
+                        never shown — so the dialog told a candidate less
+                        about the offer than the card they clicked to open
+                        it. Each row is omitted when the offer does not
+                        state it, rather than printed as "Non précisé". */}
                     <section className="p-5 sm:p-8 bg-blue-50 rounded-[2.5rem] border border-blue-100 space-y-6">
-                      <div className="space-y-1">
-                        <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest">{lt("Published on", "Date de publication", "تاريخ النشر")}</p>
-                        {/* Was a fixed "Il y a 2 jours" on every offer. */}
-                        <p className="text-sm font-bold text-[#173E7D]">
-                          {selectedJob.publishedAt
+                      <JobFact
+                        label={lt('Salary', 'Rémunération', 'الأجر')}
+                        value={selectedJob.salaryMin ? selectedJob.salary : null}
+                      />
+                      <JobFact
+                        label={lt('Experience', 'Expérience', 'الخبرة')}
+                        value={
+                          selectedJob.experienceLevel
+                            ? EXPERIENCE_LABEL[selectedJob.experienceLevel] ?? null
+                            : null
+                        }
+                      />
+                      <JobFact
+                        label={lt('Contract', 'Contrat', 'العقد')}
+                        value={selectedJob.type || null}
+                      />
+                      <JobFact
+                        label={lt('Work mode', 'Mode de travail', 'نمط العمل')}
+                        value={selectedJob.remote || null}
+                      />
+                      <JobFact
+                        label={lt('Sector', 'Secteur', 'القطاع')}
+                        value={selectedJob.sector || null}
+                      />
+                      <JobFact
+                        label={lt('Location', 'Lieu', 'المكان')}
+                        value={selectedJob.location || null}
+                      />
+                      <JobFact
+                        label={lt('Published on', 'Date de publication', 'تاريخ النشر')}
+                        /* Was a fixed "Il y a 2 jours" on every offer. */
+                        value={
+                          selectedJob.publishedAt
                             ? timeAgo(selectedJob.publishedAt)
-                            : lt('Not specified', 'Non précisée', 'غير محددة')}
-                        </p>
-                      </div>
+                            : null
+                        }
+                      />
                     </section>
                   </div>
                 </div>

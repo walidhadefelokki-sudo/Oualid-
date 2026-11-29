@@ -525,6 +525,36 @@ const ContactRow: React.FC<{
 }> = ({ contact, expanded, onToggle, onChanged }) => {
   const company = contact.recruiterProfile?.companies?.[0]?.company;
 
+  const applications = contact.candidateProfile?.applications ?? [];
+  /* The true total, which can exceed the ten applications fetched. Falls
+     back to the array only when the server did not send a count. */
+  const applicationCount =
+    contact.candidateProfile?._count?.applications ?? applications.length;
+
+  /* The same offer can be applied to more than once. Grouping by offer
+     answers "where did they apply" without repeating a title five times,
+     and the repeat itself is worth seeing — it is usually a candidate
+     re-applying after a rejection. */
+  const byOffer = applications.reduce<
+    Record<string, { title: string; company: string | null; times: number; last: string }>
+  >((acc, application) => {
+    const key = application.job.id;
+    const existing = acc[key];
+    if (existing) {
+      existing.times += 1;
+      return acc;
+    }
+    acc[key] = {
+      title: application.job.title,
+      company: application.job.company?.name ?? null,
+      times: 1,
+      last: application.appliedAt,
+    };
+    return acc;
+  }, {});
+
+  const offers = Object.entries(byOffer);
+
   return (
     <div className="rounded-xl border border-gray-200 bg-white overflow-hidden">
       <button onClick={onToggle} className="w-full p-4 flex flex-wrap items-center gap-4 text-left">
@@ -554,6 +584,15 @@ const ContactRow: React.FC<{
           <span className="text-xs text-gray-500">{contact.candidateProfile.currentJobTitle}</span>
         )}
 
+        {/* How many times this candidate has applied, on the collapsed row:
+            it is the first thing worth knowing about a candidate in a CRM,
+            and opening every row to count is not an answer. */}
+        {applicationCount > 0 && (
+          <span className="text-xs font-semibold px-3 py-1.5 rounded-full bg-blue-50 text-primary border border-blue-100">
+            {applicationCount} candidature{applicationCount > 1 ? "s" : ""}
+          </span>
+        )}
+
         {contact._count.crmNotesAbout > 0 && (
           <span className="text-xs font-semibold text-primary">
             {contact._count.crmNotesAbout} note(s)
@@ -573,6 +612,53 @@ const ContactRow: React.FC<{
               <span>{contact.candidateProfile.city || contact.candidateProfile.wilaya}</span>
             )}
           </div>
+
+          {/* Where this candidate applied.
+              Only for candidates — a recruiter has no applications — and
+              only when there are some, so a recruiter's panel does not
+              carry an empty section. */}
+          {contact.role === "CANDIDATE" && offers.length > 0 && (
+            <div className="rounded-xl border border-gray-200 bg-white p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+                <h4 className="text-sm font-semibold text-gray-900">Candidatures</h4>
+                <span className="text-xs text-gray-500">
+                  {applicationCount} au total sur {offers.length} offre
+                  {offers.length > 1 ? "s" : ""}
+                  {applicationCount > applications.length &&
+                    ` · ${applications.length} dernières affichées`}
+                </span>
+              </div>
+
+              <ul className="divide-y divide-gray-100">
+                {offers.map(([jobId, offer]) => (
+                  <li
+                    key={jobId}
+                    className="py-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"
+                  >
+                    <span className="min-w-0 break-words">
+                      <span className="text-sm font-medium text-gray-900">
+                        {offer.title}
+                      </span>
+                      {offer.company && (
+                        <span className="text-xs text-gray-500"> · {offer.company}</span>
+                      )}
+                    </span>
+
+                    <span className="text-xs text-gray-500 shrink-0">
+                      {/* A second application to the same offer is unusual
+                          and worth surfacing rather than collapsing away. */}
+                      {offer.times > 1 && (
+                        <span className="font-semibold text-primary">
+                          {offer.times}× ·{" "}
+                        </span>
+                      )}
+                      {formatDate(offer.last)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <NoteThread
             notes={contact.crmNotesAbout}

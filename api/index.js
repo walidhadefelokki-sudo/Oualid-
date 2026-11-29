@@ -9170,7 +9170,8 @@ var withTimeout = async (work, ms) => {
     if (timer) clearTimeout(timer);
   }
 };
-async function askAI(prompt) {
+async function askAI(prompt, options = {}) {
+  const jsonMode = options.json === true;
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   const remaining = () => deadline - Date.now();
   const exhausted = () => new AppError(
@@ -9182,7 +9183,12 @@ async function askAI(prompt) {
     if (budget < MIN_ATTEMPT_MS) throw exhausted();
     try {
       const response = await withTimeout(
-        ai.models.generateContent({ model: MODEL, contents: prompt }),
+        ai.models.generateContent({
+          model: MODEL,
+          contents: prompt,
+          // Ask for JSON outright rather than hoping the model complies.
+          config: jsonMode ? { responseMimeType: "application/json" } : void 0
+        }),
         budget
       );
       return response.text ?? "";
@@ -9202,71 +9208,146 @@ async function askAI(prompt) {
 }
 
 // server/services/ai/prompt.builder.ts
+var MAX_CV_CHARS = 14e3;
 function buildPrompt(data) {
+  const req = data.jobRequirements ?? {};
+  const offerFacts = [
+    req.requiredSkills?.length ? `Required skills: ${req.requiredSkills.join(", ")}` : null,
+    req.optionalSkills?.length ? `Nice-to-have skills: ${req.optionalSkills.join(", ")}` : null,
+    req.experienceLevel ? `Experience level: ${req.experienceLevel}` : null,
+    req.contractType ? `Contract type: ${req.contractType}` : null,
+    req.location ? `Location: ${req.location}` : null
+  ].filter(Boolean).join("\n");
   return `
-You are an expert HR recruiter.
-
-Analyze this candidate.
+You are an expert HR recruiter. Measure how well the candidate's CV matches the job offer below.
 
 JOB TITLE:
 ${data.jobTitle}
 
 JOB DESCRIPTION:
 ${data.jobDescription}
-
+${offerFacts ? `
+JOB DETAILS:
+${offerFacts}
+` : ""}
 CANDIDATE CV:
-${data.cvText}
+${data.cvText.slice(0, MAX_CV_CHARS)}
 
-Return ONLY valid JSON.
+SCORING RULES
+- Every score is an INTEGER from 0 to 100 (a percentage, never a 0-1 fraction).
+- overallScore: how compatible the CV is with THIS job offer overall.
+- skillsScore: share of the skills the job needs that the CV demonstrates.
+- experienceScore: how well the candidate's experience (domain, seniority, years) fits the job.
+- educationScore: how well the education / certifications fit what the job asks for.
+- languageScore: how well the languages in the CV fit the job's language needs.
+- Judge only what is written in the CV. Do not invent skills the CV does not mention.
+- Use the full range: a clearly unrelated CV is below 25, a strong fit is above 80.
+- Write strengths, weaknesses and recommendations in the same language as the job offer.
+
+WHEN THE OFFER IS THIN
+Many offers list no skills and carry only a one-line description. That is a
+gap in the OFFER, not a fault in the candidate, and it must not be scored as
+though the candidate failed a requirement.
+- If the offer does not state a requirement for an axis, judge that axis
+  against what the job TITLE and DESCRIPTION reasonably imply for such a role.
+  A CV that plainly suits the role scores well even when the offer spells
+  nothing out.
+- Score an axis 0 only when the CV genuinely shows nothing for it. "The offer
+  did not ask" is never a reason for 0.
+- If an axis cannot be judged at all, return null for that axis rather than 0,
+  and leave it out of overallScore. A null means "no basis to judge"; a 0
+  means "judged, and nothing matches". They are different answers.
+- overallScore must reflect only the axes you could actually judge.
+
+Return ONLY valid JSON, with exactly these keys:
 
 {
-  "score":0,
-  "summary":"",
-  "strengths":[],
-  "weaknesses":[],
-  "matchedSkills":[],
-  "missingSkills":[],
-  "extractedSkills":[],
-  "extractedEducation":[],
-  "extractedExperience":[],
-  "recommendations":[]
+  "overallScore": 0,
+  "skillsScore": 0,
+  "experienceScore": 0,
+  "educationScore": 0,
+  "languageScore": 0,
+  "extractedSkills": [],
+  "extractedLanguages": [],
+  "strengths": [],
+  "weaknesses": [],
+  "recommendations": []
 }
 `;
 }
 
 // server/services/ai/analysis.parser.ts
+var OVERALL_WEIGHTS = {
+  skillsScore: 0.4,
+  experienceScore: 0.3,
+  educationScore: 0.15,
+  languageScore: 0.15
+};
+function extractJson(response) {
+  const cleaned = response.replace(/```json/gi, "").replace(/```/g, "").trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start2 = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start2 === -1 || end <= start2) throw new Error("No JSON object found");
+    return JSON.parse(cleaned.slice(start2, end + 1));
+  }
+}
+function toScore(value) {
+  if (value === null || value === void 0 || value === "") return null;
+  const n = typeof value === "string" ? parseFloat(value.replace("%", "")) : Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
+var toList = (value) => Array.isArray(value) ? value.map((v) => String(v).trim()).filter(Boolean) : [];
 function parseAnalysis(response) {
   if (!response) {
-    throw new AppError(
-      "Empty AI response.",
-      500
-    );
+    throw new AppError("Empty AI response.", 500);
   }
+  let parsed;
   try {
-    const cleaned = response.replace(/```json/gi, "").replace(/```/g, "").trim();
-    const parsed = JSON.parse(cleaned);
-    return {
-      overallScore: Number(parsed.overallScore ?? 0),
-      skillsScore: Number(parsed.skillsScore ?? 0),
-      experienceScore: Number(parsed.experienceScore ?? 0),
-      educationScore: Number(parsed.educationScore ?? 0),
-      languageScore: Number(parsed.languageScore ?? 0),
-      extractedSkills: Array.isArray(parsed.extractedSkills) ? parsed.extractedSkills : [],
-      extractedLanguages: Array.isArray(parsed.extractedLanguages) ? parsed.extractedLanguages : [],
-      strengths: Array.isArray(parsed.strengths) ? parsed.strengths : [],
-      weaknesses: Array.isArray(parsed.weaknesses) ? parsed.weaknesses : [],
-      recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : []
-    };
+    parsed = extractJson(response);
   } catch (error) {
-    console.error(
-      "AI Parser Error:",
-      error
-    );
-    throw new AppError(
-      "Invalid AI response format.",
-      500
-    );
+    console.error("AI Parser Error:", error, response.slice(0, 300));
+    throw new AppError("Invalid AI response format.", 500);
   }
+  const skills = toScore(parsed.skillsScore);
+  const experience = toScore(parsed.experienceScore);
+  const education = toScore(parsed.educationScore);
+  const language = toScore(parsed.languageScore);
+  let overall = toScore(parsed.overallScore) ?? toScore(parsed.score) ?? toScore(parsed.match) ?? toScore(parsed.matchScore);
+  if (overall === null) {
+    const parts = Object.keys(OVERALL_WEIGHTS).map((key) => ({
+      value: { skillsScore: skills, experienceScore: experience, educationScore: education, languageScore: language }[key],
+      weight: OVERALL_WEIGHTS[key]
+    }));
+    const present = parts.filter((p) => p.value !== null);
+    if (present.length) {
+      const weight = present.reduce((s, p) => s + p.weight, 0);
+      overall = Math.round(
+        present.reduce((s, p) => s + p.value * p.weight, 0) / weight
+      );
+    }
+  }
+  if (overall === null) {
+    console.error("AI response had no usable score:", response.slice(0, 300));
+    throw new AppError("The AI response did not contain a score.", 500);
+  }
+  return {
+    overallScore: overall,
+    // Kept as given. These used to fall back to `overall`, which printed a
+    // skills match the model never claimed to have measured.
+    skillsScore: skills,
+    experienceScore: experience,
+    educationScore: education,
+    languageScore: language,
+    extractedSkills: toList(parsed.extractedSkills ?? parsed.matchedSkills),
+    extractedLanguages: toList(parsed.extractedLanguages),
+    strengths: toList(parsed.strengths),
+    weaknesses: toList(parsed.weaknesses),
+    recommendations: toList(parsed.recommendations)
+  };
 }
 
 // server/services/cvExtraction.service.ts
@@ -9367,10 +9448,18 @@ var AIAnalysisService = class {
   // ============================================================
   // Build Prompt
   // ============================================================
-  createPrompt(jobTitle, jobDescription, cvText) {
+  createPrompt(job, cvText) {
+    const skills = job.skills ?? [];
     return buildPrompt({
-      jobTitle,
-      jobDescription,
+      jobTitle: job.title,
+      jobDescription: job.description,
+      jobRequirements: {
+        requiredSkills: skills.filter((s) => s.required).map((s) => s.skill.name),
+        optionalSkills: skills.filter((s) => !s.required).map((s) => s.skill.name),
+        experienceLevel: job.experienceLevel,
+        contractType: job.type,
+        location: [job.wilaya, job.location].filter(Boolean).join(", ") || null
+      },
       cvText
     });
   }
@@ -9386,11 +9475,17 @@ var AIAnalysisService = class {
     const data = {
       candidateId,
       status: AIAnalysisStatus.COMPLETED,
+      /* Null is stored as null, not flattened to 0.
+       *
+       * These columns are nullable and the difference matters on screen: 0
+       * says "measured, nothing matches", null says "the offer gave nothing
+       * to measure against". Writing 0 for both is what made every axis of a
+       * thin offer read as a flat failure. */
       overallScore: analysis.overallScore ?? 0,
-      skillsScore: analysis.skillsScore ?? 0,
-      experienceScore: analysis.experienceScore ?? 0,
-      educationScore: analysis.educationScore ?? 0,
-      languageScore: analysis.languageScore ?? 0,
+      skillsScore: analysis.skillsScore ?? null,
+      experienceScore: analysis.experienceScore ?? null,
+      educationScore: analysis.educationScore ?? null,
+      languageScore: analysis.languageScore ?? null,
       extractedSkills: analysis.extractedSkills ?? [],
       extractedLanguages: analysis.extractedLanguages ?? [],
       strengths: analysis.strengths ?? [],
@@ -9436,7 +9531,11 @@ var AIAnalysisService = class {
       },
       include: {
         candidate: true,
-        job: true,
+        job: {
+          include: {
+            skills: { include: { skill: true } }
+          }
+        },
         cv: true,
         aianalysis: true
       }
@@ -9491,11 +9590,10 @@ var AIAnalysisService = class {
         application.cv
       );
       const prompt = this.createPrompt(
-        application.job.title,
-        application.job.description,
+        application.job,
         cvText
       );
-      const aiResponse = await askAI(prompt);
+      const aiResponse = await askAI(prompt, { json: true });
       const analysis = parseAnalysis(aiResponse);
       const savedAnalysis = await this.saveAnalysis(
         applicationId,
@@ -9576,6 +9674,7 @@ var AIAnalysisService = class {
     const [items, total] = await prisma_default.$transaction([
       prisma_default.aIAnalysis.findMany({
         where: {
+          status: AIAnalysisStatus.COMPLETED,
           application: {
             recruiterId: recruiter.recruiterProfile.id
           }
@@ -9600,14 +9699,25 @@ var AIAnalysisService = class {
       }),
       prisma_default.aIAnalysis.count({
         where: {
+          status: AIAnalysisStatus.COMPLETED,
           application: {
             recruiterId: recruiter.recruiterProfile.id
           }
         }
       })
     ]);
+    const pendingCount = await prisma_default.application.count({
+      where: this.needsAnalysisWhere(
+        recruiter.recruiterProfile.id
+      )
+    });
+    const thinOffers = await this.findThinOffers(
+      recruiter.recruiterProfile.id
+    );
     return {
       items,
+      pendingCount,
+      thinOffers,
       pagination: {
         total,
         page,
@@ -9615,6 +9725,47 @@ var AIAnalysisService = class {
         pages: Math.ceil(total / limit)
       }
     };
+  }
+  // ============================================================
+  // Offers the AI has little to work with
+  // ============================================================
+  /**
+   * Offers that cannot produce a meaningful match score.
+   *
+   * The model is asked how well a CV fits an offer. When the offer declares
+   * no skills and carries a one-line description, there is almost nothing to
+   * compare against, and every candidate comes back low — which reads to the
+   * recruiter as a broken percentage rather than as a thin advert.
+   *
+   * Returned so the screen can say so. Scoring already treats an unstated
+   * requirement as "not asked" rather than as a failure, but no amount of
+   * careful scoring invents detail the offer never gave.
+   */
+  async findThinOffers(recruiterProfileId) {
+    const MIN_DESCRIPTION2 = 200;
+    const jobs = await prisma_default.job.findMany({
+      where: {
+        recruiterId: recruiterProfileId,
+        status: "PUBLISHED",
+        // Only offers somebody actually applied to: an advert with no
+        // candidates has no score to explain yet.
+        applications: { some: {} }
+      },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        _count: { select: { skills: true } }
+      }
+    });
+    return jobs.map((job) => {
+      const reasons = [];
+      if (job._count.skills === 0) reasons.push("no-skills");
+      if ((job.description ?? "").trim().length < MIN_DESCRIPTION2) {
+        reasons.push("short-description");
+      }
+      return { id: job.id, title: job.title, reasons };
+    }).filter((job) => job.reasons.length > 0);
   }
   // ============================================================
   // Recruiter Statistics
@@ -9683,6 +9834,116 @@ var AIAnalysisService = class {
       averageScore: average._avg.overallScore ?? 0,
       highestAnalysis: highest,
       lowestAnalysis: lowest
+    };
+  }
+  // ============================================================
+  // Applications that still need a (valid) analysis
+  // ============================================================
+  /**
+   * Applications of this recruiter with a CV but no usable score.
+   *
+   * Three situations leave a candidate without a percentage:
+   *  - no analysis row at all. The analysis is started in the background when
+   *    the candidate applies, but a serverless function is frozen as soon as
+   *    it has answered, so that background work often never finishes;
+   *  - a PENDING row, or a PROCESSING one that has not moved for minutes
+   *    (the function was killed half way);
+   *  - a COMPLETED row whose scores are all 0 — what the old prompt/parser
+   *    mismatch saved for every candidate. A genuine analysis never scores
+   *    every axis at exactly 0, so these are safe to redo.
+   *
+   * FAILED rows are only included when explicitly asked for, otherwise a CV
+   * that can never be read (a legacy .doc, say) would be retried forever.
+   */
+  needsAnalysisWhere(recruiterProfileId, retryFailed = false) {
+    const staleBefore = new Date(Date.now() - 3 * 60 * 1e3);
+    const states = [
+      { aianalysis: { is: null } },
+      { aianalysis: { is: { status: AIAnalysisStatus.PENDING } } },
+      {
+        aianalysis: {
+          is: {
+            status: AIAnalysisStatus.PROCESSING,
+            updatedAt: { lt: staleBefore }
+          }
+        }
+      },
+      {
+        aianalysis: {
+          is: {
+            status: AIAnalysisStatus.COMPLETED,
+            OR: [
+              { overallScore: null },
+              {
+                overallScore: 0,
+                skillsScore: { in: [0] },
+                experienceScore: { in: [0] },
+                educationScore: { in: [0] }
+              }
+            ]
+          }
+        }
+      }
+    ];
+    if (retryFailed) {
+      states.push({
+        aianalysis: { is: { status: AIAnalysisStatus.FAILED } }
+      });
+    }
+    return {
+      recruiterId: recruiterProfileId,
+      cvId: { not: null },
+      OR: states
+    };
+  }
+  /**
+   * Analyses a small batch of the recruiter's unscored applications.
+   *
+   * Bounded on purpose: each call to the model takes 10-20s and the whole
+   * request has to fit in the platform's 60s ceiling, so the client calls this
+   * repeatedly until `remaining` reaches 0.
+   */
+  async analyzePending(recruiterUserId, options = {}) {
+    const { batchSize = 3, retryFailed = false } = options;
+    const recruiter = await prisma_default.user.findUnique({
+      where: { id: recruiterUserId },
+      include: { recruiterProfile: true }
+    });
+    if (!recruiter?.recruiterProfile) {
+      throw new AppError("Recruiter profile not found.", 404);
+    }
+    const where = this.needsAnalysisWhere(
+      recruiter.recruiterProfile.id,
+      retryFailed
+    );
+    const batch = await prisma_default.application.findMany({
+      where,
+      select: { id: true },
+      orderBy: { appliedAt: "desc" },
+      take: batchSize
+    });
+    const results = await Promise.allSettled(
+      batch.map((a) => this.analyzeApplication(a.id))
+    );
+    const succeeded = results.filter((r) => r.status === "fulfilled").length;
+    results.forEach((r, i) => {
+      if (r.status === "rejected") {
+        console.error(
+          `AI analysis failed for application ${batch[i].id}:`,
+          r.reason
+        );
+      }
+    });
+    const remaining = await prisma_default.application.count({
+      where: this.needsAnalysisWhere(
+        recruiter.recruiterProfile.id
+      )
+    });
+    return {
+      processed: batch.length,
+      succeeded,
+      failed: batch.length - succeeded,
+      remaining
     };
   }
   // ============================================================
@@ -13523,7 +13784,37 @@ var listContacts = async (req, res, next) => {
         status: true,
         createdAt: true,
         candidateProfile: {
-          select: { id: true, currentJobTitle: true, city: true, wilaya: true, resumeId: true }
+          select: {
+            id: true,
+            currentJobTitle: true,
+            city: true,
+            wilaya: true,
+            resumeId: true,
+            /* Where this candidate applied, and how often.
+             *
+             * The count is separate from the list because the list is
+             * capped: a CRM row needs the true total ("12 candidatures")
+             * even when it only shows the last ten, and counting the
+             * fetched array would quietly report 10. */
+            _count: { select: { applications: true } },
+            applications: {
+              orderBy: { appliedAt: "desc" },
+              take: 10,
+              select: {
+                id: true,
+                status: true,
+                appliedAt: true,
+                aiScore: true,
+                job: {
+                  select: {
+                    id: true,
+                    title: true,
+                    company: { select: { id: true, name: true } }
+                  }
+                }
+              }
+            }
+          }
         },
         recruiterProfile: {
           select: {
@@ -15514,6 +15805,23 @@ var AIAnalysisController = class {
     }
   }
   // ============================================================
+  // Analyse the recruiter's unscored applications (one small batch)
+  // ============================================================
+  async analyzePending(req, res, next) {
+    try {
+      const result = await aiAnalysis_service_default.analyzePending(
+        req.user.id,
+        { retryFailed: req.body?.retryFailed === true }
+      );
+      res.status(200).json({
+        success: true,
+        data: result
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+  // ============================================================
   // Recalculate Analysis
   // ============================================================
   async recalculate(req, res, next) {
@@ -15567,6 +15875,12 @@ router14.post(
   restrictTo("RECRUITER", "ADMIN"),
   requireRecruiterTier("PREMIUM"),
   aiAnalysis_controller_default.recalculate
+);
+router14.post(
+  "/recruiter/analyze-pending",
+  restrictTo("RECRUITER", "ADMIN"),
+  requireRecruiterTier("PREMIUM"),
+  aiAnalysis_controller_default.analyzePending
 );
 router14.get(
   "/recruiter/all",

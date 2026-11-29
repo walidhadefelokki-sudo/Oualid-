@@ -302,7 +302,37 @@ export const listContacts = async (req: Request, res: Response, next: NextFuncti
         status: true,
         createdAt: true,
         candidateProfile: {
-          select: { id: true, currentJobTitle: true, city: true, wilaya: true, resumeId: true },
+          select: {
+            id: true,
+            currentJobTitle: true,
+            city: true,
+            wilaya: true,
+            resumeId: true,
+            /* Where this candidate applied, and how often.
+             *
+             * The count is separate from the list because the list is
+             * capped: a CRM row needs the true total ("12 candidatures")
+             * even when it only shows the last ten, and counting the
+             * fetched array would quietly report 10. */
+            _count: { select: { applications: true } },
+            applications: {
+              orderBy: { appliedAt: "desc" },
+              take: 10,
+              select: {
+                id: true,
+                status: true,
+                appliedAt: true,
+                aiScore: true,
+                job: {
+                  select: {
+                    id: true,
+                    title: true,
+                    company: { select: { id: true, name: true } },
+                  },
+                },
+              },
+            },
+          },
         },
         recruiterProfile: {
           select: {

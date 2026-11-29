@@ -38,6 +38,14 @@ export interface AIAnalysis {
   };
 }
 
+/** An offer too thin for the AI to match a CV against, and why. */
+export interface ThinOffer {
+  id: string;
+  title: string;
+  /** "no-skills", "short-description", or both. */
+  reasons: string[];
+}
+
 class AIAnalysisService {
   /**
    * Recruiter: List AI analyses for candidates who applied to this
@@ -52,6 +60,13 @@ class AIAnalysisService {
       items: AIAnalysis[];
       /** Applications that still have no valid score. */
       pendingCount: number;
+      /**
+       * Published offers the AI has little to judge against — no skills
+       * declared, or a description too short to describe a role. Their
+       * candidates will score low however good they are, so the screen says
+       * so instead of letting the recruiter read it as a broken percentage.
+       */
+      thinOffers: ThinOffer[];
       pagination: { total: number; page: number; limit: number; pages: number };
     };
   }

@@ -21,7 +21,8 @@ type Candidate = {
   role?: string;
   avatar?: string;
   status?: string;
-  match?: number;
+  /** Undefined or null when the AI has not scored this application. */
+  match?: number | null;
   exp?: string;
   location?: string;
   quizScore?: number;
@@ -87,7 +88,13 @@ function InfoChip({ icon, label, value }: { icon: React.ReactNode; label: string
 function JobCard({ group, onOpen, index }: { group: JobGroup; onOpen: () => void; index: number }) {
   const total = group.candidates.length;
   const newCount = group.candidates.filter((c) => c.status === 'Nouveau').length;
-  const avgMatch = total ? Math.round(group.candidates.reduce((s, c) => s + (c.match ?? 0), 0) / total) : 0;
+  /* Averaged over the scored candidates only. Counting an unscored one as 0
+     dragged the group average towards zero and made the analysis look
+     broken. */
+  const scored = group.candidates.filter((c) => c.match !== null && c.match !== undefined);
+  const avgMatch = scored.length
+    ? Math.round(scored.reduce((s, c) => s + (c.match as number), 0) / scored.length)
+    : null;
   const advanced = group.candidates.filter((c) => c.status && c.status !== 'Nouveau' && c.status !== 'Refusé').length;
   const progress = total ? Math.round((advanced / total) * 100) : 0;
 
@@ -124,7 +131,7 @@ function JobCard({ group, onOpen, index }: { group: JobGroup; onOpen: () => void
         </div>
         <div className="bg-gray-50/80 rounded-2xl p-4 border border-gray-100">
           <p className="text-[9px] text-gray-400 font-black uppercase tracking-widest">Match moyen IA</p>
-          <p className="text-2xl font-black" style={{ color: NAVY }}>{avgMatch}%</p>
+          <p className="text-2xl font-black" style={{ color: NAVY }}>{avgMatch === null ? "—" : `${avgMatch}%`}</p>
         </div>
       </div>
 
@@ -198,8 +205,12 @@ function CandidateRow({
   const languages = candidate.languages ?? [];
   const strengths = candidate.strengths ?? [];
   const weaknesses = candidate.weaknesses ?? [];
-  const match = candidate.match ?? 0;
-  const matchColor = match >= 80 ? '#10B981' : match >= 55 ? ORANGE : '#EF4444';
+  /* Undefined means the AI has not scored this application. It is not a 0%
+     match, and showing one told the recruiter the candidate had been judged
+     and found to fit nothing. */
+  const match = candidate.match ?? null;
+  const matchColor =
+    match === null ? '#9CA3AF' : match >= 80 ? '#10B981' : match >= 55 ? ORANGE : '#EF4444';
 
   return (
     <motion.li
@@ -246,7 +257,9 @@ function CandidateRow({
 
         {/* Match */}
         <div className="flex items-center gap-2">
-          <span className="text-sm font-black" style={{ color: matchColor }}>{match}%</span>
+          <span className="text-sm font-black" style={{ color: matchColor }}>
+            {match === null ? 'Non analysé' : `${match}%`}
+          </span>
           <span className="lg:hidden text-[10px] font-black uppercase tracking-widest text-gray-400">Match IA</span>
         </div>
 
@@ -430,7 +443,12 @@ export default function CandidatesSection({
     }
     if (statusFilter !== 'all') list = list.filter((c) => c.status === statusFilter);
     list.sort((a, b) => {
-      if (sortBy === 'match') return (b.match ?? 0) - (a.match ?? 0);
+      // Unscored last, rather than tied with the worst fits.
+      if (sortBy === 'match') {
+        const am = a.match ?? -1;
+        const bm = b.match ?? -1;
+        return bm - am;
+      }
       if (sortBy === 'name') return a.name.localeCompare(b.name);
       return (b.exp ?? '').localeCompare(a.exp ?? '');
     });

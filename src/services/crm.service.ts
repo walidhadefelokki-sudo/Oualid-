@@ -40,6 +40,20 @@ export interface PipelineStage {
   count: number;
 }
 
+/** One application by a candidate, as the CRM shows it. */
+export interface CrmApplication {
+  id: string;
+  status: string;
+  appliedAt: string;
+  /** Null when the AI has not scored this application. */
+  aiScore?: number | null;
+  job: {
+    id: string;
+    title: string;
+    company?: { id: string; name: string } | null;
+  };
+}
+
 export interface CrmContact {
   id: string;
   email: string;
@@ -55,6 +69,12 @@ export interface CrmContact {
     city?: string | null;
     wilaya?: string | null;
     resumeId?: string | null;
+    /**
+     * Where this candidate applied. The ten most recent; `_count` carries
+     * the real total, which is what the row shows.
+     */
+    applications?: CrmApplication[];
+    _count?: { applications: number };
   } | null;
   recruiterProfile?: {
     id: string;

@@ -127,9 +127,15 @@ export default function JobOfferCard({
           {job.title}
         </h3>
 
-        <div className={`flex items-center gap-2 text-white/50 font-bold uppercase tracking-wider text-[10px] mb-6 ${isRTL ? 'flex-row-reverse' : ''}`}>
-          <Building2 size={14} className="text-[#D4AF37] shrink-0" />
-          <span className="truncate">{job.company}</span>
+        {/* The employer, in gold and at reading size.
+            It was 10px uppercase at half opacity — smaller than the tags
+            under it, and the first thing a candidate actually looks for on
+            a job card. The wilaya below follows it, one step down. */}
+        <div className={`flex items-center gap-2 mb-6 ${isRTL ? 'flex-row-reverse' : ''}`}>
+          <Building2 size={18} className="text-[#D4AF37] shrink-0" />
+          <span className="truncate text-base sm:text-lg font-black text-[#D4AF37] tracking-tight">
+            {job.company}
+          </span>
         </div>
 
         <p className="text-white/60 text-sm leading-relaxed line-clamp-2 font-medium mb-6">
@@ -159,9 +165,14 @@ export default function JobOfferCard({
             isRTL ? 'flex-row-reverse' : ''
           }`}
         >
+          {/* The wilaya, gold like the employer but a step smaller, and no
+              longer uppercase-tracked down to 10px. The date beside it stays
+              muted: it is not what the eye is looking for. */}
           <div className="flex items-center gap-2 min-w-0">
             <MapPin size={16} className="text-[#D4AF37] shrink-0" />
-            <span className="truncate">{job.location}</span>
+            <span className="truncate text-sm font-bold text-[#D4AF37] normal-case tracking-normal">
+              {job.location}
+            </span>
           </div>
           {posted && (
             <div className="flex items-center gap-2">

@@ -158,6 +158,14 @@ interface SidebarItemProps {
   label: string;
   active?: boolean;
   onClick: () => void;
+  /**
+   * Shown, but out of reach — a Corporate page on an account without the
+   * plan. Visible on purpose: the entry says what the plan would add, which
+   * hiding it cannot.
+   */
+  locked?: boolean;
+  /** Tooltip on a locked entry, explaining why it cannot be opened. */
+  lockedHint?: string;
 }
 
 type RecruiterTier =
@@ -239,17 +247,36 @@ const arabicAnnonces = (count: number): string => {
   return `${count} إعلاناً`;
 };
 
-const SidebarItem = ({ icon: Icon, label, active, onClick }: SidebarItemProps) => (
-  <button 
-    onClick={onClick}
+const SidebarItem = ({
+  icon: Icon,
+  label,
+  active,
+  onClick,
+  locked,
+  lockedHint,
+}: SidebarItemProps) => (
+  <button
+    onClick={locked ? undefined : onClick}
+    /* `disabled`, not just faded: a greyed entry that still responds to a
+       click is a worse answer than one that does not move. The title says
+       why, since the look alone only says "unavailable". */
+    disabled={locked}
+    title={locked ? lockedHint : undefined}
+    aria-disabled={locked || undefined}
     className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-300 group ${
-      active 
-        ? 'bg-[#173E7D] text-white shadow-lg shadow-blue-900/20' 
-        : 'text-gray-500 hover:bg-white hover:text-[#173E7D] hover:shadow-md'
+      locked
+        ? 'text-gray-400 opacity-50 cursor-not-allowed'
+        : active
+          ? 'bg-[#173E7D] text-white shadow-lg shadow-blue-900/20'
+          : 'text-gray-500 hover:bg-white hover:text-[#173E7D] hover:shadow-md'
     }`}
   >
-    <Icon size={20} className={active ? 'text-white' : 'text-gray-400 group-hover:text-[#173E7D]'} />
+    <Icon
+      size={20}
+      className={locked ? 'text-gray-300' : active ? 'text-white' : 'text-gray-400 group-hover:text-[#173E7D]'}
+    />
     <span className="font-bold text-sm tracking-tight whitespace-nowrap overflow-hidden text-ellipsis">{label}</span>
+    {locked && <Lock size={13} className="ms-auto shrink-0 text-gray-300" aria-hidden="true" />}
   </button>
 );
 
@@ -460,6 +487,16 @@ export default function Dashboard({
   // Falls back to the most restrictive tier rather than crashing if an
   // unrecognised value ever arrives from the API.
   const access = TIER_ACCESS[recruiterTier] ?? TIER_ACCESS.free;
+
+  /* Corporate pages stay in the menu for every plan, greyed and unclickable
+     without it, so an account can see what the plan would add. The gates
+     behind them are unchanged: the server still refuses these routes. */
+  const isCorporate = recruiterTier === 'corporate';
+  const corporateLockHint = lt(
+    'Included with the Corporate plan',
+    "Inclus dans l'offre Corporate",
+    'متاح مع عرض Corporate'
+  );
 
   const handleWhatsAppContact = (phoneNumber: string, candidateName: string) => {
     const message = encodeURIComponent(`Bonjour ${candidateName}, nous avons bien reçu votre candidature sur Algeria Jobs. Souhaitez-vous fixer un entretien ?`);
@@ -1563,8 +1600,8 @@ export default function Dashboard({
           {/* CORPORATE ONLY */}
           {/* ====================== */}
 
-          {recruiterTier === 'corporate' && (
-            <>
+          {/* Shown to every plan, reachable only with Corporate. */}
+          <>
               <SectionLabel>Corporate</SectionLabel>
 
               {/* Répertoire CV is a Corporate feature. It sat in the Premium
@@ -1575,6 +1612,8 @@ export default function Dashboard({
                 label="Répertoire CV"
                 active={activeTab === 'repertoire-cv'}
                 onClick={() => setActiveTab('repertoire-cv')}
+                locked={!isCorporate}
+                lockedHint={corporateLockHint}
               />
 
               <SidebarItem
@@ -1582,6 +1621,8 @@ export default function Dashboard({
                 label="Présentations orales"
                 active={activeTab === 'oral-results'}
                 onClick={() => setActiveTab('oral-results')}
+                locked={!isCorporate}
+                lockedHint={corporateLockHint}
               />
 
               <SidebarItem
@@ -1589,6 +1630,8 @@ export default function Dashboard({
                 label="Résultats Quiz"
                 active={activeTab === 'quiz-results'}
                 onClick={() => setActiveTab('quiz-results')}
+                locked={!isCorporate}
+                lockedHint={corporateLockHint}
               />
 
               <SidebarItem
@@ -1596,6 +1639,8 @@ export default function Dashboard({
                 label="Préselection"
                 active={activeTab === 'preselected'}
                 onClick={() => setActiveTab('preselected')}
+                locked={!isCorporate}
+                lockedHint={corporateLockHint}
               />
 
               {/* The full CV directory. Distinct from "Répertoire CV" above,
@@ -1607,6 +1652,8 @@ export default function Dashboard({
                 label="Base de CV"
                 active={activeTab === 'sourcing-ia'}
                 onClick={() => setActiveTab('sourcing-ia')}
+                locked={!isCorporate}
+                lockedHint={corporateLockHint}
               />
 
               <SidebarItem
@@ -1616,7 +1663,6 @@ export default function Dashboard({
                 onClick={() => setActiveTab('profile')}
               />
             </>
-          )}
 
           {/* ====================== */}
           {/* COMPTE */}
@@ -8057,43 +8103,6 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                     />
                   )}
 
-                  {/* Corporate. These five pages were reachable only from the
-                      mobile drawer, so on a laptop they did not exist. */}
-                  {recruiterTier === 'corporate' && (
-                    <>
-                      <SectionLabel>Corporate</SectionLabel>
-                      <SidebarItem
-                        icon={BookOpen}
-                        label={lt('CV directory', 'Répertoire CV', 'دليل السير الذاتية')}
-                        active={activeTab === 'repertoire-cv'}
-                        onClick={() => { setActiveTab('repertoire-cv'); setIsSidebarOpen(false); }}
-                      />
-                      <SidebarItem
-                        icon={BookOpen}
-                        label={lt('CV database', 'Base de CV', 'قاعدة السير الذاتية')}
-                        active={activeTab === 'sourcing-ia'}
-                        onClick={() => { setActiveTab('sourcing-ia'); setIsSidebarOpen(false); }}
-                      />
-                      <SidebarItem
-                        icon={Volume2}
-                        label={lt('Oral presentations', 'Présentations orales', 'العروض الشفهية')}
-                        active={activeTab === 'oral-results'}
-                        onClick={() => { setActiveTab('oral-results'); setIsSidebarOpen(false); }}
-                      />
-                      <SidebarItem
-                        icon={Award}
-                        label={lt('Quiz results', 'Résultats Quiz', 'نتائج الاختبارات')}
-                        active={activeTab === 'quiz-results'}
-                        onClick={() => { setActiveTab('quiz-results'); setIsSidebarOpen(false); }}
-                      />
-                      <SidebarItem
-                        icon={Star}
-                        label={lt('Shortlist', 'Préselection', 'الانتقاء المسبق')}
-                        active={activeTab === 'preselected'}
-                        onClick={() => { setActiveTab('preselected'); setIsSidebarOpen(false); }}
-                      />
-                    </>
-                  )}
                   <SectionLabel>{t('tools')}</SectionLabel>
                   <SidebarItem 
                     icon={PlusCircle} 
@@ -8112,6 +8121,50 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                     label={t('companyProfile')} 
                     active={activeTab === 'profile'} 
                     onClick={() => { setActiveTab('profile'); setIsSidebarOpen(false); }} 
+                  />
+                  {/* Corporate. Shown to every plan, reachable only with
+                      Corporate: the entries say what the plan adds, which
+                      hiding them cannot. */}
+                  <SectionLabel>Corporate</SectionLabel>
+                  <SidebarItem
+                    icon={BookOpen}
+                    label={lt('CV directory', 'Répertoire CV', 'دليل السير الذاتية')}
+                    active={activeTab === 'repertoire-cv'}
+                    onClick={() => { setActiveTab('repertoire-cv'); setIsSidebarOpen(false); }}
+                    locked={!isCorporate}
+                    lockedHint={corporateLockHint}
+                  />
+                  <SidebarItem
+                    icon={BookOpen}
+                    label={lt('CV database', 'Base de CV', 'قاعدة السير الذاتية')}
+                    active={activeTab === 'sourcing-ia'}
+                    onClick={() => { setActiveTab('sourcing-ia'); setIsSidebarOpen(false); }}
+                    locked={!isCorporate}
+                    lockedHint={corporateLockHint}
+                  />
+                  <SidebarItem
+                    icon={Volume2}
+                    label={lt('Oral presentations', 'Présentations orales', 'العروض الشفهية')}
+                    active={activeTab === 'oral-results'}
+                    onClick={() => { setActiveTab('oral-results'); setIsSidebarOpen(false); }}
+                    locked={!isCorporate}
+                    lockedHint={corporateLockHint}
+                  />
+                  <SidebarItem
+                    icon={Award}
+                    label={lt('Quiz results', 'Résultats Quiz', 'نتائج الاختبارات')}
+                    active={activeTab === 'quiz-results'}
+                    onClick={() => { setActiveTab('quiz-results'); setIsSidebarOpen(false); }}
+                    locked={!isCorporate}
+                    lockedHint={corporateLockHint}
+                  />
+                  <SidebarItem
+                    icon={Star}
+                    label={lt('Shortlist', 'Préselection', 'الانتقاء المسبق')}
+                    active={activeTab === 'preselected'}
+                    onClick={() => { setActiveTab('preselected'); setIsSidebarOpen(false); }}
+                    locked={!isCorporate}
+                    lockedHint={corporateLockHint}
                   />
                 </>
               ) : (

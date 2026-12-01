@@ -38,6 +38,10 @@ export interface RecruiterJobCard {
   applicationsCount: number;
   newCandidatesCount: number;
   averageMatch: number | null;
+  /** Applications the AI has scored. */
+  analysedCount: number;
+  /** Applications whose status is HIRED. */
+  hiredCount: number;
 }
 
 // Matches the backend's `type` (JobType) and `experienceLevel`

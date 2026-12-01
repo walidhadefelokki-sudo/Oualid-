@@ -233,11 +233,22 @@ export const searchJobs = async (params: JobSearchParams): Promise<JobSearchResu
     const where = Prisma.join(filterSql(params), " AND ");
 
     const [rows, counted] = await Promise.all([
+      /* Browsing: newest published first.
+       *
+       * `featured` used to lead, which made the list look unordered — the
+       * three promoted offers sat above offers published later, and a
+       * candidate scrolling a job board reads that as broken rather than as
+       * paid placement. Date is now the order; `featured` only breaks a tie
+       * between offers published at the same moment, which is what the
+       * seeded set is.
+       *
+       * A search still ranks by relevance with `featured` ahead of it: there
+       * the reader asked for the best match, not the latest. */
       prisma.$queryRaw<{ id: string }[]>`
         SELECT j.id FROM "Job" j
          WHERE ${where}
-         ORDER BY j."featured" DESC,
-                  j."publishedAt" DESC NULLS LAST,
+         ORDER BY j."publishedAt" DESC NULLS LAST,
+                  j."featured" DESC,
                   j."createdAt" DESC
          LIMIT ${perPage} OFFSET ${skip}`,
       prisma.$queryRaw<{ total: bigint }[]>`

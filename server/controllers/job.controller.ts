@@ -152,6 +152,16 @@ export const getRecruiterJobs = async (req: Request, res: Response, next: NextFu
             )
           : null;
 
+      /* Counted here so the dashboard's headline figures need this one
+       * request instead of one per offer.
+       *
+       * It used to fetch every offer, then every offer's applications, and
+       * only then add them up — eight round trips on a seven-offer account,
+       * each against a cold function, which is the eight seconds the
+       * dashboard spent showing zeros. These two counts are the last
+       * figures it was waiting for. */
+      const hiredCount = applications.filter((a) => a.status === "HIRED").length;
+
       return {
         id: job.id,
         title: job.title,
@@ -162,6 +172,8 @@ export const getRecruiterJobs = async (req: Request, res: Response, next: NextFu
         applicationsCount,
         newCandidatesCount,
         averageMatch,
+        analysedCount: scored.length,
+        hiredCount,
       };
     });
 

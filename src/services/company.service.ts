@@ -87,6 +87,23 @@ export interface SubscriptionOverview {
   };
 }
 
+/**
+ * One real colleague on the company account.
+ *
+ * Replaces the three invented members the settings screen used to list for
+ * every account on the platform.
+ */
+export interface CompanyTeamMember {
+  id: string;
+  role: string;
+  joinedAt: string;
+  name: string;
+  email: string;
+  status: string;
+  /** True for the signed-in recruiter, so the row can say "vous". */
+  isYou: boolean;
+}
+
 export type CompanyUpdate = Partial<
   Pick<
     Company,
@@ -105,6 +122,12 @@ export const companyService = {
   async getMySubscription(): Promise<SubscriptionOverview> {
     const { data } = await api.get("/companies/me/subscription");
     return data.data;
+  },
+
+  /** The real people on this company account. */
+  async getMyMembers(): Promise<CompanyTeamMember[]> {
+    const { data } = await api.get("/companies/me/members");
+    return data.data.members;
   },
 
   async updateMyCompany(updates: CompanyUpdate): Promise<Company> {

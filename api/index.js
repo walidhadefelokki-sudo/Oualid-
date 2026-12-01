@@ -2810,11 +2810,22 @@ var searchJobs = async (params) => {
   if (!tsquery) {
     const where = Prisma.join(filterSql(params), " AND ");
     const [rows2, counted] = await Promise.all([
+      /* Browsing: newest published first.
+       *
+       * `featured` used to lead, which made the list look unordered — the
+       * three promoted offers sat above offers published later, and a
+       * candidate scrolling a job board reads that as broken rather than as
+       * paid placement. Date is now the order; `featured` only breaks a tie
+       * between offers published at the same moment, which is what the
+       * seeded set is.
+       *
+       * A search still ranks by relevance with `featured` ahead of it: there
+       * the reader asked for the best match, not the latest. */
       prisma_default.$queryRaw`
         SELECT j.id FROM "Job" j
          WHERE ${where}
-         ORDER BY j."featured" DESC,
-                  j."publishedAt" DESC NULLS LAST,
+         ORDER BY j."publishedAt" DESC NULLS LAST,
+                  j."featured" DESC,
                   j."createdAt" DESC
          LIMIT ${perPage} OFFSET ${skip}`,
       prisma_default.$queryRaw`
@@ -2956,6 +2967,7 @@ var getRecruiterJobs = async (req, res, next) => {
       const averageMatch = scored.length > 0 ? Math.round(
         scored.reduce((sum, a) => sum + (a.aiScore ?? 0), 0) / scored.length
       ) : null;
+      const hiredCount = applications.filter((a) => a.status === "HIRED").length;
       return {
         id: job.id,
         title: job.title,
@@ -2965,7 +2977,9 @@ var getRecruiterJobs = async (req, res, next) => {
         status: job.status,
         applicationsCount,
         newCandidatesCount,
-        averageMatch
+        averageMatch,
+        analysedCount: scored.length,
+        hiredCount
       };
     });
     res.status(200).json({
@@ -13899,6 +13913,51 @@ var getMyCompany = async (req, res, next) => {
     next(err);
   }
 };
+var getMyCompanyMembers = async (req, res, next) => {
+  try {
+    const membership = await resolveMembership(req.user.id);
+    const members = await prisma_default.companyMember.findMany({
+      where: { companyId: membership.companyId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        role: true,
+        createdAt: true,
+        recruiter: {
+          select: {
+            // Explicit: a member list has no business carrying password
+            // hashes or anything else off the user record.
+            user: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+                status: true
+              }
+            }
+          }
+        }
+      }
+    });
+    res.status(200).json({
+      status: "success",
+      data: {
+        members: members.map((m) => ({
+          id: m.id,
+          role: m.role,
+          joinedAt: m.createdAt,
+          name: [m.recruiter.user.firstName, m.recruiter.user.lastName].filter(Boolean).join(" ").trim() || m.recruiter.user.email,
+          email: m.recruiter.user.email,
+          status: m.recruiter.user.status,
+          isYou: m.recruiter.user.id === req.user.id
+        }))
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
 var updateMyCompany = async (req, res, next) => {
   try {
     const membership = await resolveMembership(req.user.id);
@@ -14086,6 +14145,7 @@ router9.use(protect);
 router9.use(restrictTo("RECRUITER", "ADMIN"));
 router9.get("/me", getMyCompany);
 router9.get("/me/subscription", getMySubscription);
+router9.get("/me/members", getMyCompanyMembers);
 router9.patch("/me", updateMyCompany);
 router9.patch("/me/logo", handleAvatarUpload, updateMyCompanyLogo);
 var company_routes_default = router9;

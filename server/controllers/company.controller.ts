@@ -79,6 +79,74 @@ export const getMyCompany = async (req: Request, res: Response, next: NextFuncti
   }
 };
 
+/**
+ * Who actually belongs to this company.
+ *
+ * The settings screen used to list three invented colleagues — "Walid
+ * Hadef", "Amine Ben", "Sara Dz", with @company.dz addresses — hardcoded in
+ * the dashboard and shown identically to every account on the platform.
+ * This returns the real CompanyMember rows, which for most companies is one
+ * person: the owner.
+ *
+ * Read-only. Inviting a colleague is not built, and a list that cannot grow
+ * is still better than a list of people who do not exist.
+ */
+export const getMyCompanyMembers = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const membership = await resolveMembership(req.user!.id);
+
+    const members = await prisma.companyMember.findMany({
+      where: { companyId: membership.companyId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        role: true,
+        createdAt: true,
+        recruiter: {
+          select: {
+            // Explicit: a member list has no business carrying password
+            // hashes or anything else off the user record.
+            user: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+                status: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    res.status(200).json({
+      status: "success",
+      data: {
+        members: members.map((m) => ({
+          id: m.id,
+          role: m.role,
+          joinedAt: m.createdAt,
+          name:
+            [m.recruiter.user.firstName, m.recruiter.user.lastName]
+              .filter(Boolean)
+              .join(" ")
+              .trim() || m.recruiter.user.email,
+          email: m.recruiter.user.email,
+          status: m.recruiter.user.status,
+          isYou: m.recruiter.user.id === req.user!.id,
+        })),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const updateMyCompany = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const membership = await resolveMembership(req.user!.id);

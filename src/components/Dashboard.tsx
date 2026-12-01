@@ -305,6 +305,14 @@ interface JobCardProps {
   onToggleSave: (id: string) => void;
 }
 
+/** CompanyMemberRole, in French. */
+const COMPANY_ROLE_LABEL: Record<string, string> = {
+  OWNER: 'Propriétaire',
+  ADMIN: 'Admin',
+  HR_MANAGER: 'Responsable RH',
+  RECRUITER: 'Recruteur',
+};
+
 interface Notification {
   id: string;
   title: string;
@@ -1311,11 +1319,14 @@ export default function Dashboard({
   const [inviteEmail, setInviteEmail] = useState('');
   const [isSendingInvite, setIsSendingInvite] = useState(false);
   const [showInviteSimulation, setShowInviteSimulation] = useState<any>(null);
-  const [teamMembers, setTeamMembers] = useState([
-    { name: "Walid Hadef", email: "walid@company.dz", role: "Admin", status: lt('Active', 'Actif', 'نشط') },
-    { name: "Amine Ben", email: "amine@company.dz", role: lt('Recruiter', 'Recruteur', 'مسؤول توظيف'), status: lt('Active', 'Actif', 'نشط') },
-    { name: "Sara Dz", email: "sara@company.dz", role: lt('Recruiter', 'Recruteur', 'مسؤول توظيف'), status: lt('Pending', 'En attente', 'قيد الانتظار') }
-  ]);
+  /* The company's real members, loaded from the server.
+   *
+   * This used to be three invented colleagues with @company.dz addresses,
+   * hardcoded and shown identically to every account on the platform. */
+  const [teamMembers, setTeamMembers] = useState<
+    import('../services/company.service').CompanyTeamMember[]
+  >([]);
+  const [loadingTeam, setLoadingTeam] = useState(false);
   const [aiFilterStep, setAiFilterStep] = useState<'select' | 'results'>('select');
   const [selectedJobForAI, setSelectedJobForAI] = useState('Développeur Full Stack — 23 candidatures');
   const [showApplyConfirmation, setShowApplyConfirmation] = useState(false);
@@ -1457,13 +1468,14 @@ export default function Dashboard({
         read: true
       });
 
-      // 3. Add to local team members list (simulated)
-      setTeamMembers(prev => [...prev, {
-        name: notification.inviteeEmail.split('@')[0],
-        email: notification.inviteeEmail,
-        role: lt('Recruiter', 'Recruteur', 'مسؤول توظيف'),
-        status: lt('Active', 'Actif', 'نشط')
-      }]);
+      /* 3. Re-read the real member list.
+       *
+       * This used to push a made-up row into local state so the list
+       * appeared to grow. Nothing was written server-side, so the
+       * "colleague" vanished on the next reload. Reloading from the server
+       * shows what was actually recorded — including nothing, if granting
+       * access did not create a membership. */
+      await loadTeamMembers();
 
       alert(lt('Access granted successfully!', 'Accès accordé avec succès !', 'تم منح الوصول بنجاح!'));
     } catch (error) {
@@ -1995,6 +2007,26 @@ export default function Dashboard({
   const displayIdentityPhoto = isRecruiterAccount
     ? company?.logo?.url || displayPhotoURL || null
     : displayPhotoURL || null;
+  /** Loads the company's real members for the team panel. */
+  const loadTeamMembers = async () => {
+    setLoadingTeam(true);
+    try {
+      setTeamMembers(await companyService.getMyMembers());
+    } catch (error) {
+      // A company that cannot be resolved has no team to show. Left empty
+      // rather than falling back to invented rows.
+      console.error('Failed to load company members:', error);
+      setTeamMembers([]);
+    } finally {
+      setLoadingTeam(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isDemo && user?.role === 'employer') loadTeamMembers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDemo, user?.role]);
+
   const [loadingCompany, setLoadingCompany] = useState(false);
   const [savingCompany, setSavingCompany] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
@@ -2159,16 +2191,44 @@ export default function Dashboard({
    * Kaci, Mohammed Saidi and Amina Bouzid with stock-photo avatars — identical
    * for every recruiter, including one with no jobs posted at all.
    */
+  /* Declared here rather than beside its loader: the dashboard headline
+     figures below are derived from these cards, and a block-scoped const
+     cannot be read above its declaration. */
+  const [postedJobs, setPostedJobs] = useState<import('../services/job.service').RecruiterJobCard[]>([]);
+
   const recruiterStats = useMemo(() => {
+    /* Counted by the server on the jobs request, which arrives first.
+     *
+     * These four figures used to wait for every offer's applications to be
+     * fetched separately — eight round trips on a seven-offer account — and
+     * showed 0 until the last one landed. The offer cards already carry the
+     * counts, so the headline is right as soon as the jobs arrive. */
+    if (postedJobs.length > 0) {
+      return {
+        activeJobs: postedJobs.length,
+        totalApplications: postedJobs.reduce((n, j) => n + (j.applicationsCount ?? 0), 0),
+        aiFiltered: postedJobs.reduce((n, j) => n + (j.analysedCount ?? 0), 0),
+        hired: postedJobs.reduce((n, j) => n + (j.hiredCount ?? 0), 0),
+      };
+    }
+
+    // Fallback for the detailed views, which hold the applications anyway.
     const applications = candidatesByJob.flatMap((g: any) => g.candidates ?? []);
 
     return {
       activeJobs: candidatesByJob.length,
       totalApplications: applications.length,
-      aiFiltered: applications.filter((c: any) => (c.match ?? 0) > 0).length,
+      aiFiltered: applications.filter((c: any) => c.match !== null && c.match !== undefined)
+        .length,
       hired: applications.filter((c: any) => c.status === 'Recruté').length,
     };
-  }, [candidatesByJob]);
+  }, [postedJobs, candidatesByJob]);
+
+  /* True until the figures above are real. The tiles showed a confident "0"
+     while loading, which is a number, not a blank — and a recruiter with
+     offers reads it as "no candidates" rather than as "not loaded yet". */
+  const statsLoading =
+    loadingCandidates && postedJobs.length === 0 && candidatesByJob.length === 0;
 
   /** The most recent applications across every job, newest first. */
   const recentApplications = useMemo(
@@ -2412,7 +2472,6 @@ export default function Dashboard({
   // was undefined).
   const [selectedManagedJob, setSelectedManagedJob] = useState<any | null>(null);
   const [savedJobs, setSavedJobs] = useState<string[]>([]);
-  const [postedJobs, setPostedJobs] = useState<import('../services/job.service').RecruiterJobCard[]>([]);
 
   const loadPostedJobs = async () => {
     try {
@@ -3878,7 +3937,14 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                       </div>
                     </div>
                     <div className="relative z-10">
-                      <p className="text-5xl font-black text-[#173E7D] tracking-tighter group-hover:text-[#F68D58] transition-colors">{stat.value}</p>
+                      {/* A bar while the figures load, not a zero: "0" is an
+                          answer, and a recruiter with seven offers reads it
+                          as "no candidates" rather than "not loaded yet". */}
+                      {statsLoading ? (
+                        <div className="h-12 w-20 rounded-2xl bg-gray-100 animate-pulse" />
+                      ) : (
+                        <p className="text-5xl font-black text-[#173E7D] tracking-tighter group-hover:text-[#F68D58] transition-colors">{stat.value}</p>
+                      )}
                       <p className="text-[10px] text-gray-400 font-black uppercase tracking-[0.2em] mt-3">{stat.label}</p>
                     </div>
                   </motion.div>
@@ -5208,21 +5274,51 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                         <h4 className={`text-sm font-black text-gray-400 uppercase tracking-widest ${isRTL ? 'text-right' : ''}`}>
                           {language === 'ar' ? 'أعضاء الفريق' : 'Membres de l\'équipe'}
                         </h4>
-                        {teamMembers.map((member, i) => (
-                          <div key={i} className={`flex items-center justify-between p-4 bg-gray-50 rounded-2xl ${isRTL ? 'flex-row-reverse' : ''}`}>
+                        {/* The real members of this company.
+                            This list was three invented colleagues — "Walid
+                            Hadef", "Amine Ben", "Sara Dz" on @company.dz —
+                            hardcoded in the dashboard and shown identically
+                            to every account on the platform. */}
+                        {loadingTeam && (
+                          <p className="text-sm text-gray-400">{t('common.loading')}</p>
+                        )}
+
+                        {!loadingTeam && teamMembers.length === 0 && (
+                          <p className="text-sm text-gray-400">
+                            {lt(
+                              'No member on this account yet.',
+                              "Aucun membre sur ce compte pour le moment.",
+                              'لا يوجد أعضاء في هذا الحساب بعد.'
+                            )}
+                          </p>
+                        )}
+
+                        {teamMembers.map((member) => (
+                          <div key={member.id} className={`flex items-center justify-between p-4 bg-gray-50 rounded-2xl ${isRTL ? 'flex-row-reverse' : ''}`}>
                             <div className={`flex items-center gap-4 ${isRTL ? 'flex-row-reverse' : ''}`}>
-                              <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center font-bold text-[#173E7D] shadow-sm">
-                                {member.name.charAt(0)}
+                              <div className="w-10 h-10 bg-white rounded-full flex items-center justify-center font-bold text-[#173E7D] shadow-sm shrink-0">
+                                {member.name.charAt(0).toUpperCase()}
                               </div>
-                              <div className={isRTL ? 'text-right' : ''}>
-                                <div className="font-bold text-[#173E7D]">{member.name}</div>
-                                <div className="text-xs text-gray-400">{member.email}</div>
+                              <div className={`min-w-0 ${isRTL ? 'text-right' : ''}`}>
+                                <div className="font-bold text-[#173E7D] break-words">
+                                  {member.name}
+                                  {member.isYou && (
+                                    <span className="ml-2 text-xs font-bold text-gray-400">
+                                      ({lt('you', 'vous', 'أنت')})
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-gray-400 break-words">{member.email}</div>
                               </div>
                             </div>
-                            <div className={`flex items-center gap-4 ${isRTL ? 'flex-row-reverse' : ''}`}>
-                              <span className="text-xs font-bold text-gray-500 bg-gray-200 px-3 py-1 rounded-full">{member.role}</span>
-                              <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-1 rounded-md ${member.status === (language === 'ar' ? 'نشط' : 'Actif') ? 'bg-emerald-100 text-emerald-600' : 'bg-orange-100 text-orange-600'}`}>
-                                {member.status}
+                            <div className={`flex items-center gap-4 shrink-0 ${isRTL ? 'flex-row-reverse' : ''}`}>
+                              <span className="text-xs font-bold text-gray-500 bg-gray-200 px-3 py-1 rounded-full">
+                                {COMPANY_ROLE_LABEL[member.role] ?? member.role}
+                              </span>
+                              <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-1 rounded-md ${member.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-600' : 'bg-orange-100 text-orange-600'}`}>
+                                {member.status === 'ACTIVE'
+                                  ? lt('Active', 'Actif', 'نشط')
+                                  : lt('Pending', 'En attente', 'قيد الانتظار')}
                               </span>
                             </div>
                           </div>
@@ -5388,47 +5484,29 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                             <h3 className="text-xl font-bold text-[#173E7D]">{t('subscription')}</h3>
                           </div>
 
-                          <div className="p-8 bg-gray-50 rounded-3xl border border-gray-100">
-                            <div className={`flex items-center justify-between mb-6 ${isRTL ? 'flex-row-reverse' : ''}`}>
-                              <div>
-                                <div className="text-sm text-gray-400 mb-1">{lt('Current Plan', 'Plan actuel', 'الخطة الحالية')}</div>
-                                <div className="text-2xl font-black text-[#173E7D]">Plan Pro</div>
-                              </div>
-                              <div className="px-4 py-2 bg-emerald-100 text-emerald-600 rounded-xl text-xs font-black uppercase tracking-widest">
-                                {lt('Active', 'Actif', 'نشط')}
-                              </div>
-                            </div>
-                            <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
-                              <div className="h-full bg-[#F68D58] w-2/3"></div>
-                            </div>
-                            <div className={`flex justify-between mt-4 text-xs font-bold text-gray-400 ${isRTL ? 'flex-row-reverse' : ''}`}>
-                              <span>{lt('20 days remaining', '20 jours restants', '20 يوم متبقية')}</span>
-                              <span>{lt('Renewal on April 15', 'Renouvellement le 15 Avril', 'تجديد في 15 أفريل')}</span>
-                            </div>
-                          </div>
+                          {/* The real subscription, from the same component the
+                              Abonnement page uses.
 
-                          <div className="space-y-4">
-                            <h4 className={`font-bold text-[#173E7D] ${isRTL ? 'text-right' : ''}`}>{lt('Payment Methods', 'Modes de paiement', 'طرق الدفع')}</h4>
-                            <div className={`p-6 border border-gray-100 rounded-2xl flex items-center justify-between ${isRTL ? 'flex-row-reverse' : ''}`}>
-                              <div className={`flex items-center gap-4 ${isRTL ? 'flex-row-reverse' : ''}`}>
-                                <div className="w-12 h-8 bg-gray-100 rounded flex items-center justify-center font-bold text-gray-400 text-[10px]">VISA</div>
-                                <div className={isRTL ? 'text-right' : ''}>
-                                  <div className="font-bold text-[#173E7D]">•••• •••• •••• 4242</div>
-                                  <div className="text-xs text-gray-400">Expire 12/25</div>
-                                </div>
-                              </div>
-                              <button className="text-[#F68D58] font-bold text-sm hover:underline">
-                                {lt('Edit', 'Modifier', 'تعديل')}
-                              </button>
-                            </div>
-                          </div>
+                              This panel used to be a mock-up: "Plan Pro" for
+                              everyone whatever they had bought, a progress bar
+                              at a fixed two thirds, "20 jours restants",
+                              "Renouvellement le 15 Avril", and a Visa ending
+                              4242 that belongs to nobody. Every recruiter and
+                              every employee saw the same invented billing
+                              details for their own account. It reads the
+                              company's plan, its term and its usage, and says
+                              so plainly where nothing is recorded. */}
+                          <SubscriptionStatus
+                            language={language === 'ar' ? 'ar' : 'fr'}
+                            onBuyPostings={() => setBillingView('plans')}
+                          />
 
                           <div className="pt-6 border-t border-gray-50">
-                            <button 
+                            <button
                               onClick={() => setBillingView('plans')}
                               className="w-full py-4 bg-[#173E7D] text-white rounded-2xl font-black uppercase tracking-widest hover:bg-blue-800 transition-all shadow-lg shadow-blue-900/10"
                             >
-                              {lt('Upgrade Plan', 'Mettre à niveau le plan', 'ترقية الخطة')}
+                              {lt('Change plan', 'Changer de formule', 'تغيير الخطة')}
                             </button>
                           </div>
                         </>

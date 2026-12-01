@@ -460,13 +460,18 @@ var errorHandler = (err, req, res, next) => {
     status: "error",
     statusCode,
     message: err.message || "Internal Server Error",
+    // Only when the thrower set one. A machine-readable reason lets the
+    // browser act on a refusal — sending a candidate to the quiz, say —
+    // instead of only printing a sentence at them.
+    code: err.code || void 0,
     stack: process.env.NODE_ENV === "development" ? err.stack : void 0
   });
 };
 var AppError = class extends Error {
-  constructor(message, statusCode) {
+  constructor(message, statusCode, code) {
     super(message);
     this.statusCode = statusCode;
+    this.code = code;
     Error.captureStackTrace(this, this.constructor);
   }
 };
@@ -10212,7 +10217,9 @@ var applyToJob = async (req, res, next) => {
     const job = await prisma_default.job.findUnique({
       where: { id: jobId },
       include: {
-        company: { select: { name: true } },
+        // `plan` as well as the name: a Corporate employer requires the
+        // candidate's quiz before the application is accepted.
+        company: { select: { name: true, plan: true } },
         recruiter: {
           select: {
             userId: true,
@@ -10254,6 +10261,22 @@ var applyToJob = async (req, res, next) => {
           400
         )
       );
+    }
+    if (job.company.plan === "CORPORATE") {
+      const quiz = await prisma_default.quiz.findUnique({
+        where: { candidateId },
+        select: { status: true, attempt: { select: { id: true } } }
+      });
+      const finished = !!quiz?.attempt && (quiz.status === "SUBMITTED" || quiz.status === "REVIEWED");
+      if (!finished) {
+        return next(
+          new AppError(
+            `${job.company.name} demande \xE0 ses candidats de passer le quiz d'\xE9valuation avant de postuler.`,
+            400,
+            "QUIZ_REQUIRED"
+          )
+        );
+      }
     }
     const application = await prisma_default.application.create({
       data: {

@@ -21,7 +21,9 @@ export const applyToJob = async (req: Request, res: Response, next: NextFunction
     const job = await prisma.job.findUnique({
       where: { id: jobId },
       include: {
-        company: { select: { name: true } },
+        // `plan` as well as the name: a Corporate employer requires the
+        // candidate's quiz before the application is accepted.
+        company: { select: { name: true, plan: true } },
         recruiter: {
           select: {
             userId: true,
@@ -70,6 +72,44 @@ export const applyToJob = async (req: Request, res: Response, next: NextFunction
           400
         )
       );
+    }
+
+    /* A Corporate employer receives its candidates with their quiz answers.
+     *
+     * The quiz belongs to the candidate rather than to the offer — one
+     * assessment per person, reused across applications — so this asks
+     * whether they have completed theirs, not whether they completed one
+     * for this job. Someone who has already taken it applies as before.
+     *
+     * Checked here rather than only in the apply dialog, because the
+     * dialog is a convenience and this endpoint is the rule: an
+     * application posted directly would otherwise reach a Corporate
+     * recruiter with nothing attached, which is the one thing this
+     * requirement exists to prevent.
+     *
+     * `code` is given so the browser can send the candidate to the quiz
+     * instead of showing them a sentence they cannot act on. */
+    if (job.company.plan === "CORPORATE") {
+      const quiz = await prisma.quiz.findUnique({
+        where: { candidateId },
+        select: { status: true, attempt: { select: { id: true } } },
+      });
+
+      // SUBMITTED or REVIEWED: both mean the candidate has answered. A quiz
+      // that is only GENERATED or IN_PROGRESS has no answers to send on.
+      const finished =
+        !!quiz?.attempt &&
+        (quiz.status === "SUBMITTED" || quiz.status === "REVIEWED");
+
+      if (!finished) {
+        return next(
+          new AppError(
+            `${job.company.name} demande à ses candidats de passer le quiz d'évaluation avant de postuler.`,
+            400,
+            "QUIZ_REQUIRED"
+          )
+        );
+      }
     }
 
     const application = await prisma.application.create({

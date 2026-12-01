@@ -2771,6 +2771,24 @@ export default function Dashboard({
     } catch (error: any) {
       console.error('Error applying to job:', error);
       const message = error?.response?.data?.message || error.message;
+
+      /* A Corporate employer requires the quiz before it will take an
+         application. Send the candidate to it rather than leaving them with
+         a sentence and no way to act on it. */
+      if (error?.response?.data?.code === 'QUIZ_REQUIRED') {
+        alert(
+          lt(
+            `${message}\n\nYou will be taken to the quiz now.`,
+            `${message}\n\nVous allez être dirigé vers le quiz.`,
+            `${message}\n\nسيتم توجيهك إلى الاختبار الآن.`
+          )
+        );
+        setShowApplyConfirmation(false);
+        setSelectedJob(null);
+        setActiveTab('ai-quiz');
+        return;
+      }
+
       alert(lt(`Error: ${message}`, `Erreur: ${message}`, `خطأ: ${message}`));
     }
   };

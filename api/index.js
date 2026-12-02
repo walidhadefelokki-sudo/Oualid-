@@ -1797,7 +1797,21 @@ var createCompanyForRecruiter = async (recruiterProfileId, companyName) => {
 };
 var register = async (req, res, next) => {
   try {
-    const { email, password, role, firstName, lastName, companyName, plan, source } = req.body;
+    const {
+      email,
+      password,
+      role,
+      firstName,
+      lastName,
+      companyName,
+      plan,
+      source,
+      // Candidate profile, collected at registration. See the check below.
+      phone: phone2,
+      wilaya,
+      city,
+      currentJobTitle
+    } = req.body;
     const signupSource = source === "FREELANCE" ? "FREELANCE" : "JOBS";
     const existingUser = await prisma_default.user.findUnique({
       where: { email },
@@ -1814,6 +1828,24 @@ var register = async (req, res, next) => {
       }
       return next(new AppError("Email already in use", 400));
     }
+    if (role === "CANDIDATE") {
+      const missing = [
+        ["firstName", firstName],
+        ["phone", phone2],
+        ["wilaya", wilaya],
+        ["city", city],
+        ["currentJobTitle", currentJobTitle]
+      ].filter(([, value]) => !String(value ?? "").trim()).map(([field]) => field);
+      if (missing.length) {
+        return next(
+          new AppError(
+            "Merci de compl\xE9ter votre profil : " + missing.join(", ") + ".",
+            400,
+            "PROFILE_INCOMPLETE"
+          )
+        );
+      }
+    }
     const hashedPassword = await bcrypt.hash(password, 12);
     const user = await prisma_default.user.create({
       data: {
@@ -1823,7 +1855,17 @@ var register = async (req, res, next) => {
         firstName,
         lastName,
         signupSource,
-        candidateProfile: role === "CANDIDATE" ? { create: {} } : void 0,
+        // Written with the profile rather than created empty: the fields
+        // were just required above, so leaving them for a later edit would
+        // have asked for them and then thrown them away.
+        candidateProfile: role === "CANDIDATE" ? {
+          create: {
+            phone: String(phone2).trim(),
+            wilaya: String(wilaya).trim(),
+            city: String(city).trim(),
+            currentJobTitle: String(currentJobTitle).trim()
+          }
+        } : void 0,
         recruiterProfile: role === "RECRUITER" ? { create: {} } : void 0
       },
       /* select, not include.

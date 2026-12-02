@@ -2118,8 +2118,49 @@ export default function Dashboard({
       showToast(lt('Saved (demo).', 'Enregistré (démo).', 'تم الحفظ (تجربة).'));
       return;
     }
-    if (!companyForm.name.trim()) {
-      showToast(lt('The company name is required.', "Le nom de l'entreprise est requis.", 'اسم الشركة مطلوب.'), 'error');
+    /* Every field, not just the name.
+     *
+     * A company profile is what a candidate reads before applying, and a
+     * half-filled one — no sector, no size, no description — is what makes
+     * an offer look abandoned. Listed by label so the message names what is
+     * actually missing rather than saying "complete your profile". */
+    const missingCompany = (
+      [
+        [lt('name', 'le nom', 'الاسم'), companyForm.name],
+        [lt('industry', "le secteur", 'القطاع'), companyForm.industry],
+        [lt('website', 'le site web', 'الموقع'), companyForm.website],
+        [lt('size', "la taille", 'الحجم'), companyForm.size],
+        [lt('city', 'la ville', 'المدينة'), companyForm.city],
+        [lt('description', 'la description', 'الوصف'), companyForm.description],
+      ] as const
+    )
+      .filter(([, value]) => !String(value ?? '').trim())
+      .map(([label]) => label);
+
+    if (missingCompany.length) {
+      showToast(
+        lt(
+          `Please fill in: ${missingCompany.join(', ')}.`,
+          `Merci de renseigner : ${missingCompany.join(', ')}.`,
+          `يرجى ملء: ${missingCompany.join('، ')}.`
+        ),
+        'error'
+      );
+      return;
+    }
+
+    /* The logo too. It is uploaded separately — it is a file, not part of
+       this form's payload — so it is checked against the saved company
+       rather than against the form. */
+    if (!company?.logo?.url) {
+      showToast(
+        lt(
+          'Please add your company logo.',
+          "Merci d'ajouter le logo de votre entreprise.",
+          'يرجى إضافة شعار شركتك.'
+        ),
+        'error'
+      );
       return;
     }
 

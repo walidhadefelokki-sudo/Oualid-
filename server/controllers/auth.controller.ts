@@ -79,7 +79,21 @@ const createCompanyForRecruiter = async (recruiterProfileId: string, companyName
 
 export const register = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { email, password, role, firstName, lastName, companyName, plan, source } = req.body;
+    const {
+      email,
+      password,
+      role,
+      firstName,
+      lastName,
+      companyName,
+      plan,
+      source,
+      // Candidate profile, collected at registration. See the check below.
+      phone,
+      wilaya,
+      city,
+      currentJobTitle,
+    } = req.body;
 
     /* Which side of the platform this signup came from. The account is
      * shared either way — one login for jobs and freelance — but a
@@ -119,6 +133,42 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
       return next(new AppError("Email already in use", 400));
     }
 
+    /* A candidate's profile is filled in at registration, not left for later.
+     *
+     * These are the fields the profile form already edits, minus the three
+     * the brief exempts: the bio, the identity photo and the oral
+     * presentation. A recruiter needs a name, a way to call, where the
+     * person is and what they do; without them an application arrives as an
+     * email address and a CV nobody can place.
+     *
+     * New accounts only, by construction — this runs at sign-up, so no
+     * existing candidate is asked to fill anything in to carry on using an
+     * account they already have.
+     */
+    if (role === "CANDIDATE") {
+      const missing = (
+        [
+          ["firstName", firstName],
+          ["phone", phone],
+          ["wilaya", wilaya],
+          ["city", city],
+          ["currentJobTitle", currentJobTitle],
+        ] as const
+      )
+        .filter(([, value]) => !String(value ?? "").trim())
+        .map(([field]) => field);
+
+      if (missing.length) {
+        return next(
+          new AppError(
+            "Merci de compléter votre profil : " + missing.join(", ") + ".",
+            400,
+            "PROFILE_INCOMPLETE"
+          )
+        );
+      }
+    }
+
     const hashedPassword = await bcrypt.hash(password, 12);
 
     const user = await prisma.user.create({
@@ -129,7 +179,20 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
         firstName,
         lastName,
         signupSource,
-        candidateProfile: role === "CANDIDATE" ? { create: {} } : undefined,
+        // Written with the profile rather than created empty: the fields
+        // were just required above, so leaving them for a later edit would
+        // have asked for them and then thrown them away.
+        candidateProfile:
+          role === "CANDIDATE"
+            ? {
+                create: {
+                  phone: String(phone).trim(),
+                  wilaya: String(wilaya).trim(),
+                  city: String(city).trim(),
+                  currentJobTitle: String(currentJobTitle).trim(),
+                },
+              }
+            : undefined,
         recruiterProfile: role === "RECRUITER" ? { create: {} } : undefined,
       },
       /* select, not include.

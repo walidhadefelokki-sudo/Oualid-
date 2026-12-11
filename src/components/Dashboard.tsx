@@ -1891,6 +1891,8 @@ export default function Dashboard({
   // CV Maker State
   const [cvModel, setCvModel] = useState('moderne');
   const [cvSection, setCvSection] = useState('info');
+  /** The tab strip, so the active step can be scrolled into view on a phone. */
+  const cvTabsRef = useRef<HTMLDivElement | null>(null);
   const [isSavingCV, setIsSavingCV] = useState(false);
   const [isLoadingCV, setIsLoadingCV] = useState(false);
   const [cvLastSavedAt, setCvLastSavedAt] = useState<string | null>(null);
@@ -1928,6 +1930,61 @@ export default function Dashboard({
       { name: 'Anglais', level: language === 'ar' ? 'متوسط' : 'Intermédiaire' }
     ]
   });
+
+  /* The CV Maker's four steps, declared once.
+   *
+   * The tab strip, the step counter and the Précédent/Suivant buttons all
+   * read this, so the order cannot drift between them.
+   *
+   * Skills and languages share a step: the languages editor renders inside
+   * the skills section, so a separate tab would be a second door onto the
+   * same fields. */
+  const CV_STEPS = [
+    { id: 'info', label: t('cv.personalInfo'), icon: User },
+    { id: 'exp', label: t('cv.experience'), icon: Briefcase },
+    { id: 'edu', label: t('cv.education'), icon: FileText },
+    { id: 'skills', label: `${t('cv.skills')} & ${t('languages')}`, icon: BarChart3 },
+  ];
+
+  const cvStepIndex = Math.max(
+    0,
+    CV_STEPS.findIndex((s) => s.id === cvSection)
+  );
+
+  /** Whether a step has anything in it, for the tick on its tab. */
+  const cvStepFilled = (id: string) => {
+    if (id === 'info') return !!(cvData.name?.trim() && cvData.email?.trim());
+    if (id === 'exp') return cvData.experiences.some((e: any) => e.company?.trim() || e.role?.trim());
+    if (id === 'edu') return cvData.education.some((e: any) => e.school?.trim() || e.degree?.trim());
+    if (id === 'skills') return cvData.skills.length > 0 || cvData.languages.length > 0;
+    return false;
+  };
+
+  /**
+   * Moves a step and brings the new tab into view.
+   *
+   * Without the scroll the tab strip can stay showing step 1 while step 3's
+   * fields are on screen, which is exactly the confusion this is meant to
+   * remove. Smooth unless the reader asked for less motion.
+   */
+  const goToCvStep = (index: number) => {
+    const step = CV_STEPS[index];
+    if (!step) return;
+    setCvSection(step.id);
+
+    requestAnimationFrame(() => {
+      const tab = cvTabsRef.current?.querySelector<HTMLElement>(
+        `[data-cv-step="${step.id}"]`
+      );
+      tab?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'auto'
+          : 'smooth',
+        block: 'nearest',
+        inline: 'center',
+      });
+    });
+  };
 
   // Reopen the CV Maker with whatever the candidate saved last time. Runs once
   // per signed-in candidate; demo accounts keep the sample CV. Fields absent
@@ -6708,26 +6765,80 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                   </div> */}
                 </div>
 
-                <div className={`flex overflow-x-auto pb-4 gap-4 no-scrollbar ${isRTL ? 'flex-row-reverse' : ''}`}>
-                  {[
-                    { id: 'info', label: t('cv.personalInfo'), icon: User },
-                    { id: 'exp', label: t('cv.experience'), icon: Briefcase },
-                    { id: 'edu', label: t('cv.education'), icon: FileText },
-                    // Skills and languages share one tab: the languages editor
-                    // renders inside the skills section (see cvSection ===
-                    // 'skills' below), so a separate 'lang' tab would just be a
-                    // second door onto the same fields.
-                    { id: 'skills', label: `${t('cv.skills')} & ${t('languages')}`, icon: BarChart3 }
-                  ].map((s) => (
-                    <button 
-                      key={s.id}
-                      onClick={() => setCvSection(s.id)}
-                      className={`px-8 py-4 rounded-[2rem] flex items-center gap-4 font-black text-sm transition-all shrink-0 uppercase tracking-widest ${cvSection === s.id ? 'bg-[#F68D58] text-white shadow-xl shadow-orange-500/20' : 'bg-gray-50 text-gray-400 hover:bg-gray-100'} ${isRTL ? 'flex-row-reverse' : ''}`}
+                {/* The four steps.
+                    On a phone only one and a half tabs fit, the row scrolls,
+                    and `no-scrollbar` hid the only hint that it did — so
+                    people filled in the first step and left, never learning
+                    the other three existed. Three things say otherwise now:
+                    the count above, a fade at the edge where the row
+                    continues, and Précédent/Suivant under the fields, which
+                    is what actually carries somebody through. */}
+                <div className="space-y-3">
+                  <div className={`flex items-center justify-between gap-4 ${isRTL ? 'flex-row-reverse' : ''}`}>
+                    <span className="text-[11px] font-black uppercase tracking-[0.2em] text-[#173E7D]">
+                      {lt(
+                        `Step ${cvStepIndex + 1} of ${CV_STEPS.length}`,
+                        `Étape ${cvStepIndex + 1} sur ${CV_STEPS.length}`,
+                        `الخطوة ${cvStepIndex + 1} من ${CV_STEPS.length}`
+                      )}
+                    </span>
+                    <span className="text-[11px] font-bold text-gray-400">
+                      {lt('Fill in all four', 'Remplissez les quatre', 'املأ الأربعة')}
+                    </span>
+                  </div>
+
+                  {/* How far along, at a glance. */}
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
+                    <div
+                      className="h-full rounded-full bg-[#F68D58] transition-all duration-300"
+                      style={{ width: `${((cvStepIndex + 1) / CV_STEPS.length) * 100}%` }}
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <div
+                      ref={cvTabsRef}
+                      className={`flex overflow-x-auto pb-4 gap-3 no-scrollbar ${isRTL ? 'flex-row-reverse' : ''}`}
                     >
-                      <s.icon size={20} />
-                      {s.label}
-                    </button>
-                  ))}
+                      {CV_STEPS.map((s, i) => {
+                        const Icon = s.icon;
+                        const current = cvSection === s.id;
+                        return (
+                          <button
+                            key={s.id}
+                            data-cv-step={s.id}
+                            onClick={() => setCvSection(s.id)}
+                            className={`px-5 sm:px-8 py-3.5 sm:py-4 rounded-[2rem] flex items-center gap-2.5 sm:gap-4 font-black text-xs sm:text-sm transition-all shrink-0 uppercase tracking-wider sm:tracking-widest ${current ? 'bg-[#F68D58] text-white shadow-xl shadow-orange-500/20' : 'bg-gray-50 text-gray-400 hover:bg-gray-100'} ${isRTL ? 'flex-row-reverse' : ''}`}
+                          >
+                            {/* The step's number, so four tabs read as a
+                                sequence rather than as four loose filters. */}
+                            <span
+                              className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] ${current ? 'bg-white/25 text-white' : 'bg-white text-gray-400'}`}
+                            >
+                              {i + 1}
+                            </span>
+                            <Icon size={18} className="shrink-0" />
+                            <span className="whitespace-nowrap">{s.label}</span>
+                            {/* A tick once the step has something in it, so
+                                an empty one is visibly still waiting. */}
+                            {cvStepFilled(s.id) && (
+                              <CheckCircle2
+                                size={15}
+                                className={`shrink-0 ${current ? 'text-white' : 'text-emerald-500'}`}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* The row runs past the edge of a phone. This fade says
+                        so; `pointer-events-none` keeps it from eating taps on
+                        the tab underneath. */}
+                    <div
+                      className={`pointer-events-none absolute inset-y-0 w-12 bg-gradient-to-l from-white to-transparent sm:hidden ${isRTL ? 'left-0 bg-gradient-to-r' : 'right-0'}`}
+                    />
+                  </div>
                 </div>
 
                 <div className="pt-6">
@@ -7102,6 +7213,43 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                       )}
                     </motion.div>
                   </AnimatePresence>
+                </div>
+
+                {/* What carries somebody to step 4.
+                    The tabs tell you the other steps exist; this takes you
+                    there when you have finished typing, which is the moment
+                    people were otherwise stopping. */}
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-6 ${isRTL ? 'flex-row-reverse' : ''}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => goToCvStep(cvStepIndex - 1)}
+                    disabled={cvStepIndex === 0}
+                    className={`inline-flex items-center gap-2 rounded-2xl border-2 border-gray-200 px-5 py-3 text-xs font-black uppercase tracking-widest text-[#173E7D] transition-all hover:border-[#173E7D] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-gray-200 ${isRTL ? 'flex-row-reverse' : ''}`}
+                  >
+                    <ChevronLeft size={16} className={isRTL ? 'rotate-180' : ''} />
+                    {lt('Previous', 'Précédent', 'السابق')}
+                  </button>
+
+                  {cvStepIndex < CV_STEPS.length - 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => goToCvStep(cvStepIndex + 1)}
+                      className={`inline-flex items-center gap-2 rounded-2xl bg-[#F68D58] px-6 py-3.5 text-xs font-black uppercase tracking-widest text-white shadow-lg shadow-orange-500/20 transition-all hover:brightness-95 ${isRTL ? 'flex-row-reverse' : ''}`}
+                    >
+                      {/* Names the step being moved to, so the button says
+                          what is still left rather than only "next". */}
+                      {lt('Next', 'Suivant', 'التالي')} :{' '}
+                      {CV_STEPS[cvStepIndex + 1].label}
+                      <ChevronRight size={16} className={isRTL ? 'rotate-180' : ''} />
+                    </button>
+                  ) : (
+                    <span className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-widest text-emerald-600">
+                      <CheckCircle2 size={16} />
+                      {lt('Last step', 'Dernière étape', 'الخطوة الأخيرة')}
+                    </span>
+                  )}
                 </div>
               </div>
             </div>

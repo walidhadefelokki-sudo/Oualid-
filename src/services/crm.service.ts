@@ -78,7 +78,7 @@ export interface CrmContact {
   } | null;
   recruiterProfile?: {
     id: string;
-    companies: { company: { id: string; name: string; plan: string } }[];
+    companies: { company: { id: string; name: string; plan: string; phone?: string | null } }[];
   } | null;
   crmNotesAbout: CrmNote[];
   _count: { crmNotesAbout: number };

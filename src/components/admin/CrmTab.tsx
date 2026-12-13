@@ -577,6 +577,7 @@ const ContactRow: React.FC<{
         {company && (
           <span className="text-xs text-gray-500">
             {company.name} · {company.plan}
+            {company.phone ? ` · ${company.phone}` : ''}
           </span>
         )}
 

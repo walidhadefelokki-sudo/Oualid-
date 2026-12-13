@@ -1037,6 +1037,15 @@ model Company {
   city        String?
   address     String?
 
+  /// The company's own switchboard, not the recruiter's mobile.
+  ///
+  /// RecruiterProfile.phone is a person and leaves with them; this is the
+  /// number that still answers once the recruiter who signed up has gone,
+  /// which is the one worth having for an account that pays. Deliberately
+  /// absent from the public offer payload: it belongs to the account and to
+  /// support, not to every visitor who opens an advert.
+  phone       String?
+
   logoId String?
   logo   FileAsset? @relation("CompanyLogo", fields: [logoId], references: [id])
 

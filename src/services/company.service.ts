@@ -13,6 +13,8 @@ export interface Company {
   country?: string | null;
   city?: string | null;
   address?: string | null;
+  /** The company's switchboard. Not published with an offer. */
+  phone?: string | null;
   plan: "FREE" | "PREMIUM" | "CORPORATE";
   verified: boolean;
   /** Paid postings still in hand. Only meaningful on PREMIUM. */
@@ -145,7 +147,16 @@ export interface InvitationPreview {
 export type CompanyUpdate = Partial<
   Pick<
     Company,
-    "name" | "description" | "website" | "industry" | "size" | "foundedYear" | "country" | "city" | "address"
+    | "name"
+    | "description"
+    | "website"
+    | "industry"
+    | "size"
+    | "foundedYear"
+    | "country"
+    | "city"
+    | "address"
+    | "phone"
   >
 >;
 

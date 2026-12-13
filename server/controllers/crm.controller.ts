@@ -338,7 +338,8 @@ export const listContacts = async (req: Request, res: Response, next: NextFuncti
           select: {
             id: true,
             companies: {
-              select: { company: { select: { id: true, name: true, plan: true } } },
+              // The phone too: the whole point of the CRM is calling them.
+              select: { company: { select: { id: true, name: true, plan: true, phone: true } } },
             },
           },
         },

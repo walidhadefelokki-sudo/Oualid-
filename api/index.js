@@ -3145,7 +3145,18 @@ var getJob = async (req, res, next) => {
   try {
     const job = await prisma_default.job.findUnique({
       where: { id: req.params.id },
-      include: { recruiter: true, company: true, category: true }
+      /* The whole Job row — the recruiter's edit form loads an offer through
+       * here and needs every column — but only what a visitor is meant to see
+       * of the employer. `company: true` sent the commercial register
+       * number, the NIF and the plan to anyone who opened an advert, and
+       * `recruiter: true` sent the recruiter's personal phone with it. This
+       * response is public and edge-cached for a minute. */
+      include: {
+        company: {
+          select: { id: true, name: true, slug: true, description: true, website: true, industry: true, size: true, foundedYear: true, country: true, city: true, verified: true, logo: { select: { url: true } } }
+        },
+        category: true
+      }
     });
     if (!job) {
       return next(new AppError("Job not found", 404));
@@ -14004,7 +14015,8 @@ var listContacts = async (req, res, next) => {
           select: {
             id: true,
             companies: {
-              select: { company: { select: { id: true, name: true, plan: true } } }
+              // The phone too: the whole point of the CRM is calling them.
+              select: { company: { select: { id: true, name: true, plan: true, phone: true } } }
             }
           }
         },
@@ -14249,6 +14261,7 @@ var companySelect = {
   country: true,
   city: true,
   address: true,
+  phone: true,
   plan: true,
   verified: true,
   postingCredits: true,
@@ -14383,6 +14396,13 @@ var updateMyCompany = async (req, res, next) => {
     if (body.country !== void 0) data.country = text2(body.country);
     if (body.city !== void 0) data.city = text2(body.city);
     if (body.address !== void 0) data.address = text2(body.address);
+    if (body.phone !== void 0) {
+      const phone2 = text2(body.phone);
+      if (phone2 && (/[^\d\s+().-]/.test(phone2) || phone2.replace(/\D/g, "").length < 8)) {
+        return next(new AppError("Entrez un num\xE9ro de t\xE9l\xE9phone valide.", 400));
+      }
+      data.phone = phone2;
+    }
     if (body.website !== void 0) {
       const website = text2(body.website);
       if (website && !/^https?:\/\/\S+\.\S+/.test(website)) {

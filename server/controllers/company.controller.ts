@@ -66,6 +66,7 @@ const companySelect = {
   country: true,
   city: true,
   address: true,
+  phone: true,
   plan: true,
   verified: true,
   postingCredits: true,
@@ -258,6 +259,20 @@ export const updateMyCompany = async (req: Request, res: Response, next: NextFun
     if (body.country !== undefined) data.country = text(body.country);
     if (body.city !== undefined) data.city = text(body.city);
     if (body.address !== undefined) data.address = text(body.address);
+
+    /* Digits, spaces and the usual punctuation only, and at least eight
+     * digits: an Algerian landline is nine ("023 45 67 89") and a mobile ten,
+     * so eight is below anything real while still accepting a number written
+     * with a country code, dots or dashes. The format itself is left alone —
+     * refusing "+213 555 00 00 00" because it is not "0555000000" teaches
+     * people the form is broken. */
+    if (body.phone !== undefined) {
+      const phone = text(body.phone);
+      if (phone && (/[^\d\s+().-]/.test(phone) || phone.replace(/\D/g, "").length < 8)) {
+        return next(new AppError("Entrez un numéro de téléphone valide.", 400));
+      }
+      data.phone = phone;
+    }
 
     if (body.website !== undefined) {
       const website = text(body.website);

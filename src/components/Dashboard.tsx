@@ -2099,7 +2099,7 @@ export default function Dashboard({
 
   const [company, setCompany] = useState<Company | null>(null);
   const [companyForm, setCompanyForm] = useState({
-    name: '', industry: '', website: '', size: '', city: '', description: '',
+    name: '', industry: '', website: '', size: '', city: '', phone: '', description: '',
   });
   const [companyRole, setCompanyRole] = useState<string>('');
   const [postingQuota, setPostingQuota] = useState<PostingQuota | null>(null);
@@ -2166,6 +2166,7 @@ export default function Dashboard({
       website: c.website ?? '',
       size: c.size ?? '',
       city: c.city ?? '',
+      phone: c.phone ?? '',
       description: c.description ?? '',
     });
   };
@@ -2206,6 +2207,7 @@ export default function Dashboard({
         [lt('website', 'le site web', 'الموقع'), companyForm.website],
         [lt('size', "la taille", 'الحجم'), companyForm.size],
         [lt('city', 'la ville', 'المدينة'), companyForm.city],
+        [lt('phone', 'le téléphone', 'الهاتف'), companyForm.phone],
         [lt('description', 'la description', 'الوصف'), companyForm.description],
       ] as const
     )
@@ -5260,6 +5262,24 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                       className={`w-full px-6 py-4 rounded-2xl border border-gray-100 outline-none focus:border-[#173E7D] transition-all bg-gray-50/50 text-gray-700 font-bold disabled:opacity-60 ${isRTL ? 'text-right' : ''}`}
                     />
                   </div>
+
+                      {/* The company's number, not the recruiter's. Always
+                          left-to-right, even in Arabic: a phone number read
+                          right-to-left is a different number. */}
+                      <div className={`space-y-3 ${isRTL ? 'text-right' : ''}`}>
+                        <label className="text-sm font-black text-[#173E7D] uppercase tracking-widest">
+                          {lt('Phone', 'Téléphone', 'الهاتف')}
+                        </label>
+                        <input
+                          type="tel"
+                          dir="ltr"
+                          placeholder="0555 00 00 00"
+                          value={companyForm.phone}
+                          onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })}
+                          disabled={!canEditCompany}
+                          className="w-full px-6 py-4 rounded-2xl border border-gray-100 outline-none focus:border-[#173E7D] transition-all bg-gray-50/50 text-gray-700 font-bold disabled:opacity-60"
+                        />
+                      </div>
                     </div>
                   </div>
 

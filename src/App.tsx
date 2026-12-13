@@ -343,6 +343,21 @@ export default function App() {
   const [isDemo, setIsDemo] = useState(false);
   const [modalInitialRole, setModalInitialRole] = useState<'user' | 'employer'>('user');
   const [modalInitialStep, setModalInitialStep] = useState<'selection' | 'form'>('selection');
+
+  /* The offer somebody was trying to apply to when we asked them to sign in.
+   *
+   * A Meta campaign links straight to /jobs/<id>, so the person who clicks
+   * "Se connecter pour postuler" came for exactly one offer and is a candidate
+   * by construction. Two things follow, and both are the difference between a
+   * campaign that converts and one that does not:
+   *
+   *  - the signup path must not stop to ask whether they are a company. That
+   *    question already has an answer, and asking it anyway is where an advert
+   *    loses the person who clicked it.
+   *  - once signed in they go back to the offer, not to the dashboard, which
+   *    would make them find it again.
+   */
+  const [pendingApplyJob, setPendingApplyJob] = useState<any>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchLocation, setSearchLocation] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
@@ -380,8 +395,10 @@ export default function App() {
     e.preventDefault();
     if (!selectedJob || applying) return;
 
-    // Applying needs an account, because an application belongs to one.
+    // Applying needs an account, because an application belongs to one. The
+    // offer is held rather than discarded, so signing in comes back to it.
     if (!user) {
+      setPendingApplyJob(selectedJob);
       setSelectedJob(null);
       setIsLoginOpen(true);
       return;
@@ -472,7 +489,55 @@ export default function App() {
   const handleGoogleLogin = () => {
     const apiBase = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
     const roleParam = loginRole === 'employer' ? 'employer' : 'candidate';
-    window.location.href = `${apiBase}/auth/google?role=${roleParam}`;
+    /* Where to come back to. Google is a full-page redirect, so the offer in
+     * React state does not survive it — but `next` rides through the OAuth
+     * state and GoogleAuthCallback navigates to it, and /jobs/<id> reopens the
+     * offer on load. Only a same-site path is ever accepted, at both ends. */
+    const next = pendingApplyJob ? `/jobs/${pendingApplyJob.id}` : null;
+    window.location.href =
+      `${apiBase}/auth/google?role=${roleParam}` +
+      (next ? `&next=${encodeURIComponent(next)}` : '');
+  };
+
+  /**
+   * Where somebody lands once they are signed in.
+   *
+   * Back to the offer when they were part-way through applying to one — a
+   * Meta campaign sends people to a single offer, and dropping them on the
+   * dashboard afterwards makes them go and find it again. Everyone else goes
+   * to the dashboard, as before.
+   */
+  const resumeAfterAuth = (role: 'user' | 'employer' | 'admin') => {
+    const job = pendingApplyJob;
+    setPendingApplyJob(null);
+
+    /* Only a candidate goes back to the offer. A recruiter who signed in from
+     * an offer link cannot apply to it — the server refuses, and so does the
+     * handler above — so dropping them onto an apply form would be a dead end
+     * dressed as a next step. They get their own dashboard. */
+    if (job && role === 'user') {
+      setSelectedJob(job);
+      return;
+    }
+    setView('dashboard');
+  };
+
+  /**
+   * Dismissing the sign-in step without signing in.
+   *
+   * Puts the offer back. Without this, someone who arrived from an advert,
+   * opened the sign-in and then changed their mind is left looking at the
+   * front page with /jobs/<id> still in the address bar and nothing on
+   * screen — the offer they came for simply gone.
+   */
+  const dismissAuth = () => {
+    setIsLoginOpen(false);
+    setIsAuthModalOpen(false);
+    if (pendingApplyJob) {
+      const job = pendingApplyJob;
+      setPendingApplyJob(null);
+      setSelectedJob(job);
+    }
   };
 
   const handleEmailLogin = async (e: React.FormEvent) => {
@@ -497,7 +562,7 @@ export default function App() {
         setIsLoginOpen(false);
         setLoginEmail('');
         setLoginPassword('');
-        setView('dashboard');
+        resumeAfterAuth(normalizeRole(data.data.user.role));
       } catch (error: any) {
         console.error("Error during Email Login:", error);
         setLoginError(
@@ -2281,7 +2346,7 @@ export default function App() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              onClick={() => setIsLoginOpen(false)}
+              onClick={() => dismissAuth()}
               className="absolute inset-0 bg-black/60 backdrop-blur-md"
             />
             <motion.div 
@@ -2294,7 +2359,7 @@ export default function App() {
             >
               <div className="p-8 text-center">
                 <button 
-                  onClick={() => setIsLoginOpen(false)}
+                  onClick={() => dismissAuth()}
                   className="absolute top-6 right-6 text-gray-300 hover:text-gray-500 transition-all hover:rotate-90 duration-500"
                 >
                   <X size={20} />
@@ -2305,8 +2370,17 @@ export default function App() {
                 <h3 className="text-2xl font-display font-black text-[#173E7D] mb-2 tracking-tighter">
                   {language === 'fr' ? 'Bon retour' : 'مرحباً بعودتك'}
                 </h3>
+                {/* Says why they are here. Somebody who clicked "postuler" on
+                    an offer is not here to "gérer leurs candidatures" — they
+                    are one step from sending one. */}
                 <p className="text-sm text-gray-400 mb-6 font-light leading-relaxed">
-                  {language === 'fr' ? 'Connectez-vous pour gérer vos candidatures.' : 'سجل دخولك لإدارة طلباتك.'}
+                  {pendingApplyJob
+                    ? language === 'fr'
+                      ? `Connectez-vous pour postuler à « ${pendingApplyJob.title} ».`
+                      : `سجّل دخولك للتقديم على « ${pendingApplyJob.title} ».`
+                    : language === 'fr'
+                      ? 'Connectez-vous pour gérer vos candidatures.'
+                      : 'سجل دخولك لإدارة طلباتك.'}
                 </p>
                 
                 <form onSubmit={handleEmailLogin} className="space-y-4 mb-5">
@@ -2366,7 +2440,16 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setIsLoginOpen(false);
-                      setModalInitialStep('selection');
+                      /* Straight to the candidate form when they came from an
+                         offer. Somebody who clicked "postuler" on an advert has
+                         already answered "candidat ou entreprise ?", and asking
+                         it again is a screen that only loses them. */
+                      if (pendingApplyJob) {
+                        setModalInitialRole('user');
+                        setModalInitialStep('form');
+                      } else {
+                        setModalInitialStep('selection');
+                      }
                       setIsAuthModalOpen(true);
                     }}
                     className="w-full bg-white border border-[#173E7D]/20 text-[#173E7D] py-3 rounded-xl font-black text-sm hover:bg-[#173E7D] hover:text-white hover:border-[#173E7D] transition-all duration-300 uppercase tracking-[0.2em]"
@@ -2382,7 +2465,7 @@ export default function App() {
 
       <AuthModal 
         isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
+        onClose={dismissAuth}
         language={language}
         initialRole={modalInitialRole}
         initialStep={modalInitialStep}
@@ -2395,7 +2478,9 @@ export default function App() {
             recruiterTier: u.recruiterTier,
             emailVerified: u.emailVerified,
           });
-          setView('dashboard');
+          // Back to the offer when they were applying to one; the dashboard
+          // otherwise. See resumeAfterAuth.
+          resumeAfterAuth(normalizeRole(u.role));
         }}
       />
 

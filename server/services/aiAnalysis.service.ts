@@ -1,5 +1,6 @@
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
+import { recruiterTeamIds } from "../utils/companyScope";
 
 import candidateScoreService from "./candidateScore.service";
 import preselectionService from "./preselection.service";
@@ -459,6 +460,14 @@ class AIAnalysisService {
 
     }
 
+    /* Every recruiter on this company account.
+     *
+     * An analysis is scored against an offer the company published, so it
+     * belongs to the company. An invited colleague has their own
+     * RecruiterProfile, and scoping to that alone showed them an empty
+     * filtrage IA on an account with hundreds of scored candidates. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const skip = (page - 1) * limit;
 
     const [items, total] =
@@ -472,8 +481,7 @@ class AIAnalysisService {
 
             application: {
 
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
 
             },
 
@@ -519,8 +527,7 @@ class AIAnalysisService {
 
             application: {
 
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
 
             },
 
@@ -532,15 +539,11 @@ class AIAnalysisService {
 
     const pendingCount =
       await prisma.application.count({
-        where: this.needsAnalysisWhere(
-          recruiter.recruiterProfile.id
-        ),
+        where: this.needsAnalysisWhere(teamIds),
       });
 
     const thinOffers =
-      await this.findThinOffers(
-        recruiter.recruiterProfile.id
-      );
+      await this.findThinOffers(teamIds);
 
     return {
 
@@ -583,7 +586,7 @@ class AIAnalysisService {
    * requirement as "not asked" rather than as a failure, but no amount of
    * careful scoring invents detail the offer never gave.
    */
-  private async findThinOffers(recruiterProfileId: string) {
+  private async findThinOffers(recruiterProfileIds: string[]) {
 
     /* Short enough that it cannot describe a role. The three live offers sat
      * at 48-61 characters — a title restated, not a description. */
@@ -592,7 +595,7 @@ class AIAnalysisService {
     const jobs =
       await prisma.job.findMany({
         where: {
-          recruiterId: recruiterProfileId,
+          recruiterId: { in: recruiterProfileIds },
           status: "PUBLISHED",
           // Only offers somebody actually applied to: an advert with no
           // candidates has no score to explain yet.
@@ -649,6 +652,14 @@ class AIAnalysisService {
 
     }
 
+    /* Every recruiter on this company account.
+     *
+     * An analysis is scored against an offer the company published, so it
+     * belongs to the company. An invited colleague has their own
+     * RecruiterProfile, and scoping to that alone showed them an empty
+     * filtrage IA on an account with hundreds of scored candidates. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const [
 
       total,
@@ -668,8 +679,7 @@ class AIAnalysisService {
 
             application: {
 
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
 
             },
 
@@ -683,8 +693,7 @@ class AIAnalysisService {
 
             application: {
 
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
 
             },
 
@@ -704,8 +713,7 @@ class AIAnalysisService {
 
             application: {
 
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
 
             },
 
@@ -725,8 +733,7 @@ class AIAnalysisService {
 
             application: {
 
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
 
             },
 
@@ -778,7 +785,7 @@ class AIAnalysisService {
    * that can never be read (a legacy .doc, say) would be retried forever.
    */
   private needsAnalysisWhere(
-    recruiterProfileId: string,
+    recruiterProfileIds: string[],
     retryFailed = false
   ) {
 
@@ -826,7 +833,7 @@ class AIAnalysisService {
     }
 
     return {
-      recruiterId: recruiterProfileId,
+      recruiterId: { in: recruiterProfileIds },
       cvId: { not: null },
       OR: states,
     } as const;
@@ -857,11 +864,16 @@ class AIAnalysisService {
       throw new AppError("Recruiter profile not found.", 404);
     }
 
+    /* Every recruiter on this company account.
+     *
+     * An analysis is scored against an offer the company published, so it
+     * belongs to the company. An invited colleague has their own
+     * RecruiterProfile, and scoping to that alone showed them an empty
+     * filtrage IA on an account with hundreds of scored candidates. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const where =
-      this.needsAnalysisWhere(
-        recruiter.recruiterProfile.id,
-        retryFailed
-      );
+      this.needsAnalysisWhere(teamIds, retryFailed);
 
     const batch =
       await prisma.application.findMany({
@@ -889,9 +901,7 @@ class AIAnalysisService {
 
     const remaining =
       await prisma.application.count({
-        where: this.needsAnalysisWhere(
-          recruiter.recruiterProfile.id
-        ),
+        where: this.needsAnalysisWhere(teamIds),
       });
 
     return {

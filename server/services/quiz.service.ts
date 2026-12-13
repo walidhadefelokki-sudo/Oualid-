@@ -1,6 +1,7 @@
 import { QuizStatus } from "@prisma/client";
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
+import { recruiterTeamIds } from "../utils/companyScope";
 import candidateScoreService from "./candidateScore.service";
 import cvExtractionService from "./cvExtraction.service";
 import { generateQuizQuestions, evaluateAnswer } from "./ai/quiz.ai";
@@ -277,6 +278,11 @@ class QuizService {
         throw new AppError("Recruiter profile not found.", 404);
       }
 
+      /* Everyone on the company account. The candidate sat the quiz because
+       * they applied to an offer this company published; which colleague
+       * published it does not change who may read the result. */
+      const teamIds = await recruiterTeamIds(requesterUserId);
+
       const candidateProfileId = attempt.candidate.candidateProfile?.id;
 
       const hasApplication =
@@ -284,7 +290,7 @@ class QuizService {
         (await prisma.application.findFirst({
           where: {
             candidateId: candidateProfileId,
-            recruiterId: requester.recruiterProfile.id,
+            recruiterId: { in: teamIds },
           },
           select: { id: true },
         }));
@@ -311,13 +317,16 @@ class QuizService {
       throw new AppError("Recruiter profile not found.", 404);
     }
 
+    // The company's candidates, not this recruiter's; see recruiterTeamIds.
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const skip = (page - 1) * limit;
 
     const where = {
       candidate: {
         candidateProfile: {
           applications: {
-            some: { recruiterId: recruiter.recruiterProfile.id },
+            some: { recruiterId: { in: teamIds } },
           },
         },
       },
@@ -375,11 +384,14 @@ class QuizService {
       throw new AppError("Recruiter profile not found.", 404);
     }
 
+    // The company's candidates, not this recruiter's; see recruiterTeamIds.
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const baseWhere = {
       candidate: {
         candidateProfile: {
           applications: {
-            some: { recruiterId: recruiter.recruiterProfile.id },
+            some: { recruiterId: { in: teamIds } },
           },
         },
       },

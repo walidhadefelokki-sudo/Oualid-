@@ -1355,7 +1355,6 @@ export default function Dashboard({
   const [isInvitingMember, setIsInvitingMember] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [isSendingInvite, setIsSendingInvite] = useState(false);
-  const [showInviteSimulation, setShowInviteSimulation] = useState<any>(null);
   /* The company's real members, loaded from the server.
    *
    * This used to be three invented colleagues with @company.dz addresses,
@@ -1363,7 +1362,22 @@ export default function Dashboard({
   const [teamMembers, setTeamMembers] = useState<
     import('../services/company.service').CompanyTeamMember[]
   >([]);
+  /* Colleagues who have been invited and have not joined yet.
+   *
+   * Shown alongside the members so an owner who has just sent an invitation
+   * can see it waiting, rather than wonder whether the click did anything. */
+  const [teamInvitations, setTeamInvitations] = useState<
+    import('../services/company.service').CompanyInvitation[]
+  >([]);
+  /** Whether this account may invite or remove. The server decides either way. */
+  const [canManageTeam, setCanManageTeam] = useState(false);
   const [loadingTeam, setLoadingTeam] = useState(false);
+  const [inviteRole, setInviteRole] =
+    useState<import('../services/company.service').InvitableRole>('RECRUITER');
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [inviteSent, setInviteSent] = useState<string | null>(null);
+  /** The invitation or member a destructive click is waiting on. */
+  const [teamBusyId, setTeamBusyId] = useState<string | null>(null);
   const [aiFilterStep, setAiFilterStep] = useState<'select' | 'results'>('select');
   const [selectedJobForAI, setSelectedJobForAI] = useState('Développeur Full Stack — 23 candidatures');
   const [showApplyConfirmation, setShowApplyConfirmation] = useState(false);
@@ -1431,92 +1445,87 @@ export default function Dashboard({
   // Saved jobs are currently client-side only (see toggleSaveJob) since
   // there is no backend endpoint for them yet.
 
+  /* Gestion d'équipe, for real.
+   *
+   * This used to write a row into Firestore, show the owner a mock-up of the
+   * email that would have been sent, and offer a "Donner accès" button that
+   * recorded nothing. Nobody ever got access, and the only sign of that was
+   * the member list staying at one person.
+   *
+   * Now the server writes an invitation, mails a single-use link, and the
+   * colleague who opens it sets a password and becomes a member of the
+   * company — with the same offers, candidatures and tools as everybody else
+   * on the account. */
   const handleSendInvite = async () => {
-    if (!inviteEmail || !user) return;
-    setIsSendingInvite(true);
-    try {
-      const invitationData = {
-        email: inviteEmail,
-        inviterId: user.uid,
-        inviterName: user.displayName || 'Recruteur',
-        status: 'pending',
-        createdAt: serverTimestamp()
-      };
-      const docRef = await addDoc(collection(db, 'invitations'), invitationData);
-      
-      // Simulate sending email
-      setTimeout(() => {
-        setShowInviteSimulation({
-          id: docRef.id,
-          ...invitationData
-        });
-        setIsSendingInvite(false);
-        setIsInvitingMember(false);
-        setInviteEmail('');
-      }, 1500);
+    const email = inviteEmail.trim();
+    if (!email || isSendingInvite) return;
 
-    } catch (error) {
-      console.error("Error sending invite:", error);
+    setIsSendingInvite(true);
+    setInviteError(null);
+    setInviteSent(null);
+
+    try {
+      await companyService.inviteMember(email, inviteRole);
+      setInviteSent(email);
+      setInviteEmail('');
+      setIsInvitingMember(false);
+      // Re-read rather than push a local row: the panel should show what was
+      // actually recorded, which is the whole point of the change.
+      await loadTeamMembers();
+    } catch (error: any) {
+      setInviteError(
+        error?.response?.data?.message ??
+          lt(
+            'The invitation could not be sent. Try again in a moment.',
+            "L'invitation n'a pas pu être envoyée. Réessayez dans un instant.",
+            'تعذّر إرسال الدعوة. حاول مرة أخرى بعد قليل.'
+          )
+      );
+    } finally {
       setIsSendingInvite(false);
     }
   };
 
-  const handleAcceptInvite = async (invitation: any) => {
+  /** Cancels an invitation nobody has accepted yet. */
+  const handleRevokeInvitation = async (invitationId: string) => {
+    setTeamBusyId(invitationId);
+    setInviteError(null);
     try {
-      // 1. Update invitation status to 'accepted'
-      await updateDoc(doc(db, 'invitations', invitation.id), {
-        status: 'accepted',
-        acceptedAt: serverTimestamp()
-      });
-
-      // 2. Notify the inviter
-      await addDoc(collection(db, 'notifications'), {
-        userId: invitation.inviterId,
-        title: lt('Invitation accepted', 'Invitation acceptée', 'تم قبول الدعوة'),
-        message: lt(
-          `${invitation.email} accepted your invitation to join the team.`,
-          `${invitation.email} a accepté votre invitation à rejoindre l'équipe.`,
-          `${invitation.email} قبل دعوتك للانضمام إلى الفريق.`
-        ),
-        type: 'invitation_accepted',
-        invitationId: invitation.id,
-        inviteeEmail: invitation.email,
-        read: false,
-        createdAt: serverTimestamp()
-      });
-
-      setShowInviteSimulation(null);
-      alert(lt('Invitation accepted successfully!', 'Invitation acceptée avec succès !', 'تم قبول الدعوة بنجاح!'));
-    } catch (error) {
-      console.error("Error accepting invite:", error);
+      await companyService.revokeInvitation(invitationId);
+      await loadTeamMembers();
+    } catch (error: any) {
+      setInviteError(error?.response?.data?.message ?? lt('Failed.', 'Échec.', 'فشل.'));
+    } finally {
+      setTeamBusyId(null);
     }
   };
 
-  const handleGrantAccess = async (notification: any) => {
+  /**
+   * Takes a colleague off the account.
+   *
+   * Confirmed first: it is immediate, and the person loses the offers and
+   * candidatures they were working on. Their login and everything they did
+   * both stay — only the membership goes.
+   */
+  const handleRemoveMember = async (memberId: string, name: string) => {
+    const ok = window.confirm(
+      lt(
+        `Remove ${name} from this company account? They keep their login, but lose access to your offers and candidates.`,
+        `Retirer ${name} du compte entreprise ? La personne garde son identifiant, mais perd l'accès à vos offres et candidats.`,
+        `هل تريد إزالة ${name} من حساب الشركة؟ سيحتفظ بحسابه لكنه سيفقد الوصول إلى عروضك ومرشحيك.`
+      )
+    );
+    if (!ok) return;
+
+    setTeamBusyId(memberId);
+    setInviteError(null);
     try {
-      // 1. Update invitation status to 'approved'
-      await updateDoc(doc(db, 'invitations', notification.invitationId), {
-        status: 'approved',
-        approvedAt: serverTimestamp()
-      });
-
-      // 2. Mark notification as read
-      await updateDoc(doc(db, 'notifications', notification.id), {
-        read: true
-      });
-
-      /* 3. Re-read the real member list.
-       *
-       * This used to push a made-up row into local state so the list
-       * appeared to grow. Nothing was written server-side, so the
-       * "colleague" vanished on the next reload. Reloading from the server
-       * shows what was actually recorded — including nothing, if granting
-       * access did not create a membership. */
+      await companyService.removeMember(memberId);
       await loadTeamMembers();
-
-      alert(lt('Access granted successfully!', 'Accès accordé avec succès !', 'تم منح الوصول بنجاح!'));
-    } catch (error) {
-      console.error("Error granting access:", error);
+    } catch (error: any) {
+      setInviteError(error?.response?.data?.message ?? lt('Failed.', 'Échec.', 'فشل.'));
+    } finally {
+      setTeamBusyId(null);
     }
   };
 
@@ -2110,16 +2119,21 @@ export default function Dashboard({
   const displayIdentityPhoto = isRecruiterAccount
     ? company?.logo?.url || displayPhotoURL || null
     : displayPhotoURL || null;
-  /** Loads the company's real members for the team panel. */
+  /** Loads the company's real members and pending invitations. */
   const loadTeamMembers = async () => {
     setLoadingTeam(true);
     try {
-      setTeamMembers(await companyService.getMyMembers());
+      const team = await companyService.getMyTeam();
+      setTeamMembers(team.members);
+      setTeamInvitations(team.invitations);
+      setCanManageTeam(team.canManageTeam);
     } catch (error) {
       // A company that cannot be resolved has no team to show. Left empty
       // rather than falling back to invented rows.
       console.error('Failed to load company members:', error);
       setTeamMembers([]);
+      setTeamInvitations([]);
+      setCanManageTeam(false);
     } finally {
       setLoadingTeam(false);
     }
@@ -5345,9 +5359,16 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                           </div>
                           <h3 className="text-xl font-bold text-[#173E7D]">{t('settings_new.team')}</h3>
                         </div>
-                        {!isInvitingMember && (
-                          <button 
-                            onClick={() => setIsInvitingMember(true)}
+                        {/* Only an owner or an admin may invite. The button is
+                            hidden rather than shown-and-refused, but the server
+                            decides either way. */}
+                        {!isInvitingMember && canManageTeam && (
+                          <button
+                            onClick={() => {
+                              setIsInvitingMember(true);
+                              setInviteError(null);
+                              setInviteSent(null);
+                            }}
                             className="px-6 py-3 bg-[#173E7D] text-white rounded-xl font-bold text-sm hover:bg-blue-800 transition-all flex items-center gap-2"
                           >
                             <Plus size={18} />
@@ -5368,20 +5389,42 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                             </div>
                             <div className={`flex-1 ${isRTL ? 'text-right' : ''}`}>
                               <h4 className="font-bold text-[#173E7D]">{lt('Invite a new member', 'Inviter un nouveau membre', 'دعوة عضو جديد')}</h4>
-                              <p className="text-xs text-gray-500">{lt('Enter the email of the person you want to invite.', 'Entrez l\'adresse e-mail de la personne que vous souhaitez inviter.', 'أدخل البريد الإلكتروني للشخص الذي تريد دعوته.')}</p>
+                              <p className="text-xs text-gray-500">
+                                {lt(
+                                  'They receive a link by email, choose a password, and join this account.',
+                                  "La personne reçoit un lien par e-mail, choisit son mot de passe et rejoint ce compte.",
+                                  'سيصله رابط بالبريد، يختار كلمة مرور، وينضم إلى هذا الحساب.'
+                                )}
+                              </p>
                             </div>
                           </div>
-                          <div className={`flex gap-3 ${isRTL ? 'flex-row-reverse' : ''}`}>
-                            <input 
-                              type="email" 
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <input
+                              type="email"
                               value={inviteEmail}
                               onChange={(e) => setInviteEmail(e.target.value)}
+                              onKeyDown={(e) => { if (e.key === 'Enter') handleSendInvite(); }}
                               placeholder="email@exemple.com"
-                              className={`flex-1 px-6 py-3 rounded-xl border border-blue-100 outline-none focus:border-[#173E7D] transition-all bg-white text-gray-700 font-bold ${isRTL ? 'text-right' : ''}`}
+                              className={`px-6 py-3 rounded-xl border border-blue-100 outline-none focus:border-[#173E7D] transition-all bg-white text-gray-700 font-bold ${isRTL ? 'text-right' : ''}`}
                             />
-                            <button 
+                            {/* What the colleague may do. Recruteur is the
+                                narrowest and the default, so an invitation sent
+                                without a thought hands out the least. */}
+                            <select
+                              value={inviteRole}
+                              onChange={(e) => setInviteRole(e.target.value as any)}
+                              aria-label={lt('Role', 'Rôle', 'الدور')}
+                              className={`px-6 py-3 rounded-xl border border-blue-100 outline-none focus:border-[#173E7D] transition-all bg-white text-gray-700 font-bold ${isRTL ? 'text-right' : ''}`}
+                            >
+                              <option value="RECRUITER">{lt('Recruiter — offers and candidates', 'Recruteur — offres et candidats', 'مسؤول توظيف — العروض والمرشحون')}</option>
+                              <option value="HR_MANAGER">{lt('HR manager — offers and candidates', 'Responsable RH — offres et candidats', 'مسؤول موارد بشرية — العروض والمرشحون')}</option>
+                              <option value="ADMIN">{lt('Admin — can also manage the team', 'Administrateur — gère aussi l\'équipe', 'مدير — يدير الفريق أيضاً')}</option>
+                            </select>
+                          </div>
+                          <div className={`flex flex-wrap gap-3 ${isRTL ? 'flex-row-reverse' : ''}`}>
+                            <button
                               onClick={handleSendInvite}
-                              disabled={isSendingInvite || !inviteEmail}
+                              disabled={isSendingInvite || !inviteEmail.trim()}
                               className="px-8 py-3 bg-[#173E7D] text-white rounded-xl font-bold text-sm hover:bg-blue-800 transition-all disabled:opacity-50 flex items-center gap-2"
                             >
                               {isSendingInvite ? (
@@ -5389,12 +5432,15 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                               ) : (
                                 <Send size={18} />
                               )}
-                              {language === 'ar' ? 'إرسال' : 'Envoyer'}
+                              {isSendingInvite
+                                ? lt('Sending…', 'Envoi…', 'جارٍ الإرسال…')
+                                : lt('Send the invitation', "Envoyer l'invitation", 'إرسال الدعوة')}
                             </button>
-                            <button 
+                            <button
                               onClick={() => {
                                 setIsInvitingMember(false);
                                 setInviteEmail('');
+                                setInviteError(null);
                               }}
                               className="px-6 py-3 bg-white text-gray-500 border border-gray-200 rounded-xl font-bold text-sm hover:bg-gray-50 transition-all"
                             >
@@ -5404,29 +5450,64 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                         </motion.div>
                       )}
 
-                      {/* Pending Access Requests (Notifications) */}
-                      {notifications.filter(n => n.type === 'invitation_accepted' && !n.is_read).length > 0 && (
+                      {/* What actually happened, said plainly. The previous
+                          version showed a mock-up of the email instead. */}
+                      {inviteSent && (
+                        <div className={`flex items-start gap-3 p-5 bg-emerald-50 border border-emerald-100 rounded-3xl ${isRTL ? 'flex-row-reverse text-right' : ''}`}>
+                          <CheckCircle2 size={20} className="text-emerald-600 shrink-0 mt-0.5" />
+                          <p className="text-sm font-bold text-emerald-800 min-w-0 break-words">
+                            {lt(
+                              `Invitation sent to ${inviteSent}. They have 7 days to accept it.`,
+                              `Invitation envoyée à ${inviteSent}. La personne a 7 jours pour l'accepter.`,
+                              `تم إرسال الدعوة إلى ${inviteSent}. أمامه 7 أيام لقبولها.`
+                            )}
+                          </p>
+                        </div>
+                      )}
+
+                      {inviteError && (
+                        <div className={`flex items-start gap-3 p-5 bg-red-50 border border-red-100 rounded-3xl ${isRTL ? 'flex-row-reverse text-right' : ''}`}>
+                          <AlertCircle size={20} className="text-red-500 shrink-0 mt-0.5" />
+                          <p className="text-sm font-bold text-red-700 min-w-0 break-words">{inviteError}</p>
+                        </div>
+                      )}
+
+                      {/* Invitations still waiting.
+                          This block used to read Firestore notifications and
+                          offer "Donner accès", which recorded nothing at all.
+                          These are the real rows, and cancelling one works. */}
+                      {teamInvitations.length > 0 && (
                         <div className="space-y-4">
                           <h4 className={`text-sm font-black text-[#F68D58] uppercase tracking-widest ${isRTL ? 'text-right' : ''}`}>
-                            {lt('Pending Access Requests', 'Demandes d\'accès en attente', 'طلبات الوصول المعلقة')}
+                            {lt('Invitations pending', 'Invitations en attente', 'دعوات قيد الانتظار')}
                           </h4>
-                          {notifications.filter(n => n.type === 'invitation_accepted' && !n.is_read).map((notif, i) => (
-                            <div key={i} className={`flex items-center justify-between p-6 bg-orange-50 border border-orange-100 rounded-3xl ${isRTL ? 'flex-row-reverse' : ''}`}>
-                              <div className={`flex items-center gap-4 ${isRTL ? 'flex-row-reverse' : ''}`}>
-                                <div className="w-12 h-12 bg-white rounded-2xl flex items-center justify-center text-[#F68D58] shadow-sm">
+                          {teamInvitations.map((invitation) => (
+                            <div key={invitation.id} className={`flex flex-wrap items-center justify-between gap-4 p-5 bg-orange-50 border border-orange-100 rounded-3xl ${isRTL ? 'flex-row-reverse' : ''}`}>
+                              <div className={`flex items-center gap-4 min-w-0 ${isRTL ? 'flex-row-reverse' : ''}`}>
+                                <div className="w-12 h-12 bg-white rounded-2xl flex items-center justify-center text-[#F68D58] shadow-sm shrink-0">
                                   <UserPlus size={24} />
                                 </div>
-                                <div className={isRTL ? 'text-right' : ''}>
-                                  <div className="font-bold text-[#173E7D]">{notif.title}</div>
-                                  <div className="text-sm text-gray-600">{notif.message}</div>
+                                <div className={`min-w-0 ${isRTL ? 'text-right' : ''}`}>
+                                  <div className="font-bold text-[#173E7D] break-all">{invitation.email}</div>
+                                  <div className="text-xs text-gray-500 font-medium">
+                                    {COMPANY_ROLE_LABEL[invitation.role] ?? invitation.role}
+                                    {' · '}
+                                    {lt('expires', 'expire le', 'تنتهي في')}{' '}
+                                    {new Date(invitation.expiresAt).toLocaleDateString('fr-FR')}
+                                  </div>
                                 </div>
                               </div>
-                              <button 
-                                onClick={() => handleGrantAccess(notif)}
-                                className="px-6 py-3 bg-[#F68D58] text-white rounded-xl font-bold text-sm hover:bg-[#e57d47] transition-all shadow-lg shadow-orange-200/50"
-                              >
-                                {language === 'ar' ? 'منح الوصول' : 'Donner accès'}
-                              </button>
+                              {canManageTeam && (
+                                <button
+                                  onClick={() => handleRevokeInvitation(invitation.id)}
+                                  disabled={teamBusyId === invitation.id}
+                                  className="px-5 py-2.5 bg-white text-gray-600 border border-gray-200 rounded-xl font-bold text-sm hover:bg-gray-50 hover:text-red-600 transition-all disabled:opacity-50 shrink-0"
+                                >
+                                  {teamBusyId === invitation.id
+                                    ? lt('Cancelling…', 'Annulation…', 'جارٍ الإلغاء…')
+                                    : lt('Cancel', 'Annuler', 'إلغاء')}
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -5482,6 +5563,21 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                                   ? lt('Active', 'Actif', 'نشط')
                                   : lt('Pending', 'En attente', 'قيد الانتظار')}
                               </span>
+                              {/* The owner cannot be removed — a company with
+                                  no owner has nobody who can edit it or invite
+                                  anybody back — and nobody removes themselves. */}
+                              {canManageTeam && !member.isYou && member.role !== 'OWNER' && (
+                                <button
+                                  onClick={() => handleRemoveMember(member.id, member.name)}
+                                  disabled={teamBusyId === member.id}
+                                  title={lt('Remove from the account', 'Retirer du compte', 'إزالة من الحساب')}
+                                  className="text-xs font-bold text-gray-400 hover:text-red-600 transition-colors disabled:opacity-50"
+                                >
+                                  {teamBusyId === member.id
+                                    ? lt('Removing…', 'Retrait…', 'جارٍ الإزالة…')
+                                    : lt('Remove', 'Retirer', 'إزالة')}
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -9157,61 +9253,6 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                 >
                   {lt('Apply now', 'Postuler maintenant', 'قدّم الآن')}
                 </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* Invitation Simulation Modal */}
-      <AnimatePresence>
-        {showInviteSimulation && (
-          <div className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-            <motion.div 
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white rounded-[2.5rem] w-full max-w-lg overflow-hidden shadow-2xl"
-            >
-              <div className="bg-[#173E7D] p-8 text-white">
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
-                    <Mail size={20} />
-                  </div>
-                  <span className="font-black uppercase tracking-widest text-sm">{lt("Email preview", "Simulation Email", "معاينة البريد")}</span>
-                </div>
-                <h2 className="text-2xl font-bold">Invitation à rejoindre TechDz Solutions</h2>
-              </div>
-              
-              <div className="p-8 space-y-6">
-                <div className="flex items-center gap-4 p-4 bg-gray-50 rounded-2xl border border-gray-100">
-                  <div className="w-12 h-12 bg-blue-100 text-[#173E7D] rounded-full flex items-center justify-center font-bold">
-                    {showInviteSimulation.inviterName.charAt(0)}
-                  </div>
-                  <div className={isRTL ? 'text-right' : ''}>
-                    <div className="text-sm text-gray-400">De: <span className="text-gray-700 font-bold">{showInviteSimulation.inviterName}</span></div>
-                    <div className="text-sm text-gray-400">À: <span className="text-gray-700 font-bold">{showInviteSimulation.email}</span></div>
-                  </div>
-                </div>
-
-                <div className={`text-gray-600 leading-relaxed ${isRTL ? 'text-right' : ''}`}>
-                  Bonjour,<br /><br />
-                  <strong>{showInviteSimulation.inviterName}</strong> {lt("has invited you to join the recruitment team on the platform", "vous a invité à rejoindre l'équipe de recrutement sur la plateforme", "دعاك للانضمام إلى فريق التوظيف على المنصة")} <strong>Dar L'emploi</strong>.<br /><br />
-                  En rejoignant l'équipe, vous pourrez collaborer sur les offres d'emploi, gérer les candidatures et utiliser nos outils d'IA.
-                </div>
-
-                <div className="pt-4">
-                  <button 
-                    onClick={() => handleAcceptInvite(showInviteSimulation)}
-                    className="w-full py-4 bg-[#F68D58] text-white rounded-2xl font-black uppercase tracking-widest hover:bg-[#e57d47] transition-all shadow-lg shadow-orange-200/50"
-                  >
-                    Accepter l'invitation
-                  </button>
-                </div>
-
-                <p className="text-center text-xs text-gray-400">
-                  Ceci est une simulation de l'email que recevrait l'utilisateur invité.
-                </p>
               </div>
             </motion.div>
           </div>

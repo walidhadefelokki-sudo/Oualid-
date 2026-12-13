@@ -1,5 +1,6 @@
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
+import { recruiterTeamIds } from "../utils/companyScope";
 import { PreselectionStatus } from "@prisma/client";
 
 class PreselectionService {
@@ -203,6 +204,14 @@ class PreselectionService {
       );
     }
 
+    /* The company's preselections, not one recruiter's.
+     *
+     * A preselection is a decision about a candidate who applied to an offer
+     * the company published. An invited colleague has their own
+     * RecruiterProfile, so scoping to that alone hid every shortlist a
+     * colleague had made on the same account. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const application =
       await prisma.application.findUnique({
         where: {
@@ -221,10 +230,7 @@ class PreselectionService {
       );
     }
 
-    if (
-      application.recruiterId !==
-      recruiter.recruiterProfile.id
-    ) {
+    if (!teamIds.includes(application.recruiterId)) {
       throw new AppError(
         "Unauthorized.",
         403
@@ -414,10 +420,10 @@ class PreselectionService {
         );
       }
 
-      if (
-        application.recruiterId !==
-        recruiter.recruiterProfile.id
-      ) {
+      // The company's, not the individual recruiter's.
+      const teamIds = await recruiterTeamIds(recruiterUserId);
+
+      if (!teamIds.includes(application.recruiterId)) {
         throw new AppError(
           "Unauthorized.",
           403
@@ -453,12 +459,19 @@ class PreselectionService {
       );
     }
 
+    /* The company's preselections, not one recruiter's.
+     *
+     * A preselection is a decision about a candidate who applied to an offer
+     * the company published. An invited colleague has their own
+     * RecruiterProfile, so scoping to that alone hid every shortlist a
+     * colleague had made on the same account. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const preselection =
       await prisma.preselection.findFirst({
         where: {
           applicationId,
-          recruiterId:
-            recruiter.recruiterProfile.id,
+          recruiterId: { in: teamIds },
         },
       });
 
@@ -505,10 +518,18 @@ class PreselectionService {
       );
     }
 
+    /* The company's preselections, not one recruiter's.
+     *
+     * A preselection is a decision about a candidate who applied to an offer
+     * the company published. An invited colleague has their own
+     * RecruiterProfile, so scoping to that alone hid every shortlist a
+     * colleague had made on the same account. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const skip = (page - 1) * limit;
 
     const where: any = {
-      recruiterId: recruiter.recruiterProfile.id,
+      recruiterId: { in: teamIds },
     };
 
     if (status) {
@@ -594,6 +615,14 @@ class PreselectionService {
       );
     }
 
+    /* The company's preselections, not one recruiter's.
+     *
+     * A preselection is a decision about a candidate who applied to an offer
+     * the company published. An invited colleague has their own
+     * RecruiterProfile, so scoping to that alone hid every shortlist a
+     * colleague had made on the same account. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const [
       total,
       shortlisted,
@@ -604,15 +633,13 @@ class PreselectionService {
 
       prisma.preselection.count({
         where: {
-          recruiterId:
-            recruiter.recruiterProfile.id,
+          recruiterId: { in: teamIds },
         },
       }),
 
       prisma.preselection.count({
         where: {
-          recruiterId:
-            recruiter.recruiterProfile.id,
+          recruiterId: { in: teamIds },
           status:
             PreselectionStatus.SHORTLISTED,
         },
@@ -620,8 +647,7 @@ class PreselectionService {
 
       prisma.preselection.count({
         where: {
-          recruiterId:
-            recruiter.recruiterProfile.id,
+          recruiterId: { in: teamIds },
           status:
             PreselectionStatus.REJECTED,
         },
@@ -629,8 +655,7 @@ class PreselectionService {
 
       prisma.preselection.count({
         where: {
-          recruiterId:
-            recruiter.recruiterProfile.id,
+          recruiterId: { in: teamIds },
           status:
             PreselectionStatus.PENDING,
         },
@@ -638,8 +663,7 @@ class PreselectionService {
 
       prisma.preselection.aggregate({
         where: {
-          recruiterId:
-            recruiter.recruiterProfile.id,
+          recruiterId: { in: teamIds },
         },
         _avg: {
           finalScore: true,
@@ -682,10 +706,17 @@ class PreselectionService {
       );
     }
 
+    /* The company's preselections, not one recruiter's.
+     *
+     * A preselection is a decision about a candidate who applied to an offer
+     * the company published. An invited colleague has their own
+     * RecruiterProfile, so scoping to that alone hid every shortlist a
+     * colleague had made on the same account. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     return prisma.preselection.findMany({
       where: {
-        recruiterId:
-          recruiter.recruiterProfile.id,
+        recruiterId: { in: teamIds },
       },
       include: {
         application: {

@@ -12,6 +12,7 @@ import {
   notifyNewApplication,
 } from "../services/notification.service";
 import { searchCvDirectory } from "../services/cvDirectory.service";
+import { recruiterTeamIds } from "../utils/companyScope";
 
 export const applyToJob = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -264,13 +265,11 @@ export const getJobApplications = async (req: Request, res: Response, next: Next
 
     if (!job) return next(new AppError("Job not found", 404));
 
-    // Check if user is the recruiter who posted the job
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.id },
-      include: { recruiterProfile: true },
-    });
+    /* Any member of the company that published the offer, not only the
+     * recruiter whose name is on it. Candidates apply to the company. */
+    const teamIds = await recruiterTeamIds(req.user!.id);
 
-    if (job.recruiterId !== user?.recruiterProfile?.id && req.user!.role !== 'ADMIN') {
+    if (!teamIds.includes(job.recruiterId) && req.user!.role !== 'ADMIN') {
       return next(new AppError("Unauthorized", 403));
     }
 
@@ -368,13 +367,11 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
 
     if (!application) return next(new AppError("Application not found", 404));
 
-    // Check ownership
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.id },
-      include: { recruiterProfile: true },
-    });
+    // Shared across the company: a colleague should be able to move a
+    // candidate forward without waiting for whoever posted the offer.
+    const teamIds = await recruiterTeamIds(req.user!.id);
 
-    if (application.job.recruiterId !== user?.recruiterProfile?.id && req.user!.role !== 'ADMIN') {
+    if (!teamIds.includes(application.job.recruiterId) && req.user!.role !== 'ADMIN') {
       return next(new AppError("Unauthorized", 403));
     }
 
@@ -442,7 +439,9 @@ export const getCvDirectory = async (req: Request, res: Response, next: NextFunc
       typeof v === "string" && v.trim() ? v.trim() : undefined;
 
     const result = await searchCvDirectory({
-      recruiterProfileId: me.recruiterProfile.id,
+      // The whole company's applicants: a colleague's candidates belong in
+      // the directory the company pays for.
+      recruiterProfileIds: await recruiterTeamIds(req.user!.id),
       q: str(req.query.q),
       jobId: str(req.query.jobId),
       wilaya: str(req.query.wilaya),

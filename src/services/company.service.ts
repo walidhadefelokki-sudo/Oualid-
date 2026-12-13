@@ -104,6 +104,44 @@ export interface CompanyTeamMember {
   isYou: boolean;
 }
 
+/** Roles an owner may hand out. OWNER is not one: a company has exactly one. */
+export type InvitableRole = "ADMIN" | "HR_MANAGER" | "RECRUITER";
+
+/** A colleague who has been invited and has not joined yet. */
+export interface CompanyInvitation {
+  id: string;
+  email: string;
+  role: string;
+  sentAt: string;
+  expiresAt: string;
+  invitedByName: string | null;
+}
+
+export interface CompanyTeam {
+  members: CompanyTeamMember[];
+  invitations: CompanyInvitation[];
+  /** Whether this account may invite or remove. The server decides either way. */
+  canManageTeam: boolean;
+}
+
+/**
+ * What the invitation link shows before the recipient commits to anything.
+ *
+ * Read without a session: whoever opens the link has no account yet in the
+ * normal case, so the token in the URL is the only credential there is.
+ */
+export interface InvitationPreview {
+  email: string;
+  role: string;
+  companyName: string;
+  companyLogoUrl: string | null;
+  invitedByName: string | null;
+  expiresAt: string;
+  /** True when the address already has an account, so the form asks them to
+   *  sign in rather than choose a password. */
+  hasAccount: boolean;
+}
+
 export type CompanyUpdate = Partial<
   Pick<
     Company,
@@ -130,6 +168,32 @@ export const companyService = {
     return data.data.members;
   },
 
+  /** Members and pending invitations together, for the team panel. */
+  async getMyTeam(): Promise<CompanyTeam> {
+    const { data } = await api.get("/companies/me/members");
+    return {
+      members: data.data.members ?? [],
+      invitations: data.data.invitations ?? [],
+      canManageTeam: !!data.data.canManageTeam,
+    };
+  },
+
+  /** Sends the invitation email. Throws with the server's message on refusal. */
+  async inviteMember(email: string, role: InvitableRole = "RECRUITER") {
+    const { data } = await api.post("/companies/me/members/invite", { email, role });
+    return data.data.invitation as { id: string; email: string; role: string };
+  },
+
+  /** Cancels an invitation that has not been accepted. */
+  async revokeInvitation(invitationId: string): Promise<void> {
+    await api.delete(`/companies/me/invitations/${invitationId}`);
+  },
+
+  /** Takes a colleague off the account. Their login and their work both stay. */
+  async removeMember(memberId: string): Promise<void> {
+    await api.delete(`/companies/me/members/${memberId}`);
+  },
+
   async updateMyCompany(updates: CompanyUpdate): Promise<Company> {
     const { data } = await api.patch("/companies/me", updates);
     return data.data.company;
@@ -149,6 +213,40 @@ export const companyService = {
 };
 
 export default companyService;
+
+/* -------------------------------------------------------------------------- */
+/*       The invited colleague's side — no session yet, by definition           */
+/* -------------------------------------------------------------------------- */
+
+/** Reads the invitation behind a link, without signing anybody in. */
+export async function readInvitation(token: string): Promise<InvitationPreview> {
+  const { data } = await api.get(`/companies/invitations/${encodeURIComponent(token)}`);
+  return data.data.invitation;
+}
+
+export interface AcceptInvitationInput {
+  firstName?: string;
+  lastName?: string;
+  /** Only used when the address has no account yet. */
+  password?: string;
+}
+
+/**
+ * Accepts the invitation and returns a session.
+ *
+ * The response carries a token so the colleague lands in the dashboard rather
+ * than at a login form, right after typing the password they just chose.
+ */
+export async function acceptInvitation(
+  token: string,
+  input: AcceptInvitationInput
+): Promise<{ token: string; user: any; companyName: string }> {
+  const { data } = await api.post(
+    `/companies/invitations/${encodeURIComponent(token)}/accept`,
+    input
+  );
+  return { token: data.token, user: data.data.user, companyName: data.data.companyName };
+}
 
 export interface CorporateEnquiryInput {
   companyName: string;

@@ -898,6 +898,7 @@ model User {
   impersonationsPerformed ImpersonationSession[] @relation("ImpersonationStaff")
   impersonationsOfMe      ImpersonationSession[] @relation("ImpersonationTarget")
   cmsEdits                CmsContent[]           @relation("CmsEditor")
+  companyInvitesSent      CompanyInvitation[]    @relation("CompanyInvitationInviter")
 
   /// Which side of the platform this account was created on.
   ///
@@ -1052,13 +1053,14 @@ model Company {
   updatedAt DateTime @updatedAt
 
   members           CompanyMember[]
+  invitations       CompanyInvitation[]
   subscriptions     Subscription[]
   packOrders        PackOrder[]
   jobs              Job[]
   favoriteCompanies FavoriteCompany[]
   // --- Freelance marketplace -------------------------------------------
   // An existing employer hires freelancers from the same business account.
-  freelanceProjects FreelanceProject[] @relation("ProjectCompany")
+  freelanceProjects FreelanceProject[]  @relation("ProjectCompany")
   /// "Entreprise vérifiée (registre de commerce / NIF)" — the third badge.
   /// Held here rather than on the freelance side because it is the company
   /// that is verified, and the same company hires employees too.
@@ -1083,6 +1085,48 @@ model CompanyMember {
   @@unique([companyId, recruiterId])
   @@index([companyId])
   @@index([recruiterId])
+}
+
+/// A colleague invited by email to work on a company account.
+///
+/// The invitation is the only way a second person joins a company: there is no
+/// "request to join", because that would let anybody who knows a company name
+/// queue themselves up for an owner to approve by accident.
+///
+/// Only the SHA-256 of the link's token is stored, as with
+/// EmailVerificationToken — a copy of this table does not let anyone accept an
+/// invitation, which is the one thing the link grants.
+///
+/// The row is kept after acceptance rather than deleted, so the owner can see
+/// who invited whom and when; `acceptedAt` and `revokedAt` are what make it
+/// spent, and either one closes it for good.
+model CompanyInvitation {
+  id        String  @id @default(uuid())
+  companyId String
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  /// Lower-cased at write time: the invitation is matched against the address
+  /// someone signs in with, and mail addresses are not case-sensitive.
+  email String
+  /// What the colleague may do once they join. Never OWNER — a company has
+  /// exactly one, created with it.
+  role  CompanyMemberRole @default(RECRUITER)
+
+  tokenHash String @unique
+
+  /// Who sent it. SetNull rather than Cascade: an invitation that was accepted
+  /// is part of the company's record, and should survive the person who sent
+  /// it leaving the platform.
+  invitedById String?
+  invitedBy   User?   @relation("CompanyInvitationInviter", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([companyId])
+  @@index([email])
 }
 
 //////////////////////////////////////////////////////////

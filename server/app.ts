@@ -157,6 +157,12 @@ export function createApp() {
   // against a credential, whoever is signed in.
   app.use("/api/auth/me/password", authLimiter);
   app.use("/api/auth/resend-verification", authLimiter);
+  /* Accepting a team invitation is public and creates an account with a
+   * password, so it belongs under the same ceiling as registering — and
+   * reading one guesses a 256-bit token, exactly like confirming an address.
+   * Mounted on the invitations path only: the authenticated team endpoints
+   * under /api/companies/me are not public and should not share the limit. */
+  app.use("/api/companies/invitations", authLimiter);
 
   // The contact form is public and unauthenticated, and every submission sends
   // an email. Without a limit on it, it is an open relay for whoever finds it.

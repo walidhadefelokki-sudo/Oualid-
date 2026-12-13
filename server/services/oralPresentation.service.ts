@@ -1,6 +1,7 @@
 import { OralPresentationStatus } from "@prisma/client";
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
+import { recruiterTeamIds } from "../utils/companyScope";
 import candidateScoreService from "./candidateScore.service";
 import { destroyCloudinaryAsset } from "../utils/cloudinary";
 import {
@@ -239,10 +240,13 @@ class OralPresentationService {
         throw new AppError("Recruiter profile not found.", 404);
       }
 
+      // Everyone on the company account; see recruiterTeamIds.
+      const teamIds = await recruiterTeamIds(requesterUserId);
+
       const hasApplication = await prisma.application.findFirst({
         where: {
           candidateId,
-          recruiterId: requester.recruiterProfile.id,
+          recruiterId: { in: teamIds },
         },
         select: { id: true },
       });
@@ -278,6 +282,11 @@ class OralPresentationService {
       throw new AppError("Recruiter profile not found.", 404);
     }
 
+    /* Everyone on the company account. A candidate who applied to a
+     * colleague's offer applied to this company, so their presentation is
+     * this company's to watch. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const presentation = await prisma.oralPresentation.findUnique({
       where: { candidateId },
     });
@@ -289,7 +298,7 @@ class OralPresentationService {
     const hasApplication = await prisma.application.findFirst({
       where: {
         candidateId,
-        recruiterId: recruiter.recruiterProfile.id,
+        recruiterId: { in: teamIds },
       },
       select: { id: true },
     });
@@ -393,12 +402,17 @@ class OralPresentationService {
       throw new AppError("Recruiter profile not found.", 404);
     }
 
+    /* Everyone on the company account. A candidate who applied to a
+     * colleague's offer applied to this company, so their presentation is
+     * this company's to watch. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const skip = (page - 1) * limit;
 
     const where = {
       candidate: {
         applications: {
-          some: { recruiterId: recruiter.recruiterProfile.id },
+          some: { recruiterId: { in: teamIds } },
         },
       },
     };
@@ -456,10 +470,15 @@ class OralPresentationService {
       throw new AppError("Recruiter profile not found.", 404);
     }
 
+    /* Everyone on the company account. A candidate who applied to a
+     * colleague's offer applied to this company, so their presentation is
+     * this company's to watch. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const baseWhere = {
       candidate: {
         applications: {
-          some: { recruiterId: recruiter.recruiterProfile.id },
+          some: { recruiterId: { in: teamIds } },
         },
       },
     };

@@ -26,7 +26,10 @@ import {
   uploadObject,
 } from "../utils/supabaseStorage";
 
-const signToken = (id: string, role: string) => {
+// Exported so every place that starts a session — register, login, Google,
+// and accepting a team invitation — issues the same token with the same
+// lifetime, rather than each growing its own copy of the rule.
+export const signToken = (id: string, role: string) => {
   return jwt.sign({ id, role }, getJwtSecret(), {
     expiresIn: "30d",
   });
@@ -34,7 +37,7 @@ const signToken = (id: string, role: string) => {
 
 // Maps the backend's RecruiterPlan enum to the lowercase strings the
 // frontend's TIER_ACCESS / recruiterTier already expect.
-const mapPlanToTier = (plan: RecruiterPlan): "free" | "paid" | "corporate" => {
+export const mapPlanToTier = (plan: RecruiterPlan): "free" | "paid" | "corporate" => {
   switch (plan) {
     case "PREMIUM":
       return "paid";

@@ -1,5 +1,6 @@
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
+import { recruiterTeamIds } from "../utils/companyScope";
 
 class CandidateScoreService {
   // ============================================================
@@ -203,6 +204,14 @@ class CandidateScoreService {
       );
     }
 
+    /* The company's scores, not one recruiter's.
+     *
+     * A score hangs off an application made to an offer the company published,
+     * so it belongs to the company. An invited colleague has their own
+     * RecruiterProfile, and comparing against that alone refused them
+     * candidates on their own account. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const application = await prisma.application.findUnique({
       where: {
         id: applicationId,
@@ -219,10 +228,7 @@ class CandidateScoreService {
       );
     }
 
-    if (
-      application.recruiterId !==
-      recruiter.recruiterProfile.id
-    ) {
+    if (!teamIds.includes(application.recruiterId)) {
       throw new AppError(
         "Unauthorized.",
         403
@@ -301,6 +307,14 @@ class CandidateScoreService {
       );
     }
 
+    /* The company's scores, not one recruiter's.
+     *
+     * A score hangs off an application made to an offer the company published,
+     * so it belongs to the company. An invited colleague has their own
+     * RecruiterProfile, and comparing against that alone refused them
+     * candidates on their own account. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const application = await prisma.application.findUnique({
       where: {
         id: applicationId,
@@ -317,10 +331,7 @@ class CandidateScoreService {
       );
     }
 
-    if (
-      application.recruiterId !==
-      recruiter.recruiterProfile.id
-    ) {
+    if (!teamIds.includes(application.recruiterId)) {
       throw new AppError(
         "Unauthorized.",
         403
@@ -427,10 +438,11 @@ class CandidateScoreService {
         );
       }
 
-      if (
-        application.recruiterId !==
-        recruiter.recruiterProfile.id
-      ) {
+      // The company's, not the individual recruiter's: see the note on
+      // recruiterTeamIds.
+      const teamIds = await recruiterTeamIds(recruiterUserId);
+
+      if (!teamIds.includes(application.recruiterId)) {
         throw new AppError(
           "Unauthorized.",
           403
@@ -471,6 +483,14 @@ class CandidateScoreService {
       );
     }
 
+    /* The company's scores, not one recruiter's.
+     *
+     * A score hangs off an application made to an offer the company published,
+     * so it belongs to the company. An invited colleague has their own
+     * RecruiterProfile, and comparing against that alone refused them
+     * candidates on their own account. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const skip = (page - 1) * limit;
 
     const [items, total] = await prisma.$transaction([
@@ -478,8 +498,7 @@ class CandidateScoreService {
       prisma.candidateScore.findMany({
         where: {
           application: {
-            recruiterId:
-              recruiter.recruiterProfile.id,
+            recruiterId: { in: teamIds },
           },
         },
         include: {
@@ -504,8 +523,7 @@ class CandidateScoreService {
       prisma.candidateScore.count({
         where: {
           application: {
-            recruiterId:
-              recruiter.recruiterProfile.id,
+            recruiterId: { in: teamIds },
           },
         },
       }),
@@ -546,14 +564,21 @@ class CandidateScoreService {
       );
     }
 
+    /* The company's scores, not one recruiter's.
+     *
+     * A score hangs off an application made to an offer the company published,
+     * so it belongs to the company. An invited colleague has their own
+     * RecruiterProfile, and comparing against that alone refused them
+     * candidates on their own account. */
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+
     const [total, average, highest, lowest] =
       await prisma.$transaction([
 
         prisma.candidateScore.count({
           where: {
             application: {
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
             },
           },
         }),
@@ -561,8 +586,7 @@ class CandidateScoreService {
         prisma.candidateScore.aggregate({
           where: {
             application: {
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
             },
           },
           _avg: {
@@ -573,8 +597,7 @@ class CandidateScoreService {
         prisma.candidateScore.findFirst({
           where: {
             application: {
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
             },
           },
           orderBy: {
@@ -596,8 +619,7 @@ class CandidateScoreService {
         prisma.candidateScore.findFirst({
           where: {
             application: {
-              recruiterId:
-                recruiter.recruiterProfile.id,
+              recruiterId: { in: teamIds },
             },
           },
           orderBy: {

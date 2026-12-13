@@ -36,8 +36,15 @@ const MAX_TERMS = 8;
 const MAX_PER_PAGE = 200;
 
 export interface CvDirectoryParams {
-  /** The recruiter's RecruiterProfile id, never a user id. */
-  recruiterProfileId: string;
+  /**
+   * Every RecruiterProfile id on the caller's company, never a user id.
+   *
+   * A list rather than one id because a company account can have several
+   * recruiters: an application carries the id of whoever published the offer,
+   * so scoping to the caller's own id alone would hide a colleague's
+   * applicants from the directory the whole company pays for.
+   */
+  recruiterProfileIds: string[];
   q?: string | null;
   /** Only candidates who applied to this specific offer. */
   jobId?: string | null;
@@ -105,7 +112,9 @@ interface Row {
  * page total has to mean.
  */
 const matchingCandidates = async (p: CvDirectoryParams, skip: number, take: number) => {
-  const where: Prisma.Sql[] = [Prisma.sql`a."recruiterId" = ${p.recruiterProfileId}`];
+  const where: Prisma.Sql[] = [
+    Prisma.sql`a."recruiterId" IN (${Prisma.join(p.recruiterProfileIds)})`,
+  ];
   const having: Prisma.Sql[] = [];
 
   if (p.jobId) where.push(Prisma.sql`a."jobId" = ${p.jobId}`);
@@ -176,11 +185,14 @@ const matchingCandidates = async (p: CvDirectoryParams, skip: number, take: numb
  * CandidateProfile — so they are read together here rather than one query per
  * candidate.
  */
-const hydrate = async (candidateIds: string[], recruiterProfileId: string) => {
+const hydrate = async (candidateIds: string[], recruiterProfileIds: string[]) => {
   if (!candidateIds.length) return [];
 
   const applications = await prisma.application.findMany({
-    where: { candidateId: { in: candidateIds }, recruiterId: recruiterProfileId },
+    where: {
+      candidateId: { in: candidateIds },
+      recruiterId: { in: recruiterProfileIds },
+    },
     orderBy: { appliedAt: "desc" },
     select: {
       id: true,
@@ -325,7 +337,7 @@ export const searchCvDirectory = async (params: CvDirectoryParams) => {
         FROM "Application" a
         JOIN "CandidateProfile" cp ON cp.id = a."candidateId"
         JOIN "User" u ON u.id = cp."userId"
-       WHERE a."recruiterId" = ${params.recruiterProfileId}
+       WHERE a."recruiterId" IN (${Prisma.join(params.recruiterProfileIds)})
          AND u."deletedAt" IS NULL
          AND u."status" <> 'DELETED'::"AccountStatus"`,
   ]);
@@ -335,7 +347,7 @@ export const searchCvDirectory = async (params: CvDirectoryParams) => {
   return {
     candidates: await hydrate(
       rows.map((r) => r.id),
-      params.recruiterProfileId
+      params.recruiterProfileIds
     ),
     total,
     totalAll: Number(everyone[0]?.total ?? 0),

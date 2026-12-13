@@ -15,6 +15,7 @@ import {
 } from "../utils/supabaseStorage";
 import { getCvAccessUrl, SUPABASE_URL_SCHEME } from "../services/cvFile.service";
 import { getRecruiterPlan } from "../middleware/tier.middleware";
+import { recruiterTeamIds } from "../utils/companyScope";
 
 /**
  * What the API returns about a stored CV.
@@ -187,8 +188,15 @@ const assertCanViewCandidate = async (
   // limited to people who applied to one of their own jobs.
   if ((await getRecruiterPlan(req.user!.id)) === "CORPORATE") return;
 
+  // Any offer the company published, not only this recruiter's own: a
+  // colleague's applicant applied to the same company.
+  const teamIds = await recruiterTeamIds(req.user!.id);
+
   const hasApplied = await prisma.application.findFirst({
-    where: { candidateId: candidateProfileId, job: { recruiterId: recruiter.id } },
+    where: {
+      candidateId: candidateProfileId,
+      job: { recruiterId: { in: teamIds } },
+    },
     select: { id: true },
   });
 

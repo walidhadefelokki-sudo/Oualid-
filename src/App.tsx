@@ -103,6 +103,7 @@ import applicationService from './services/application.service';
 import { shareJobLink } from './utils/shareJob';
 import { trackPageView } from './analytics';
 import EmailConfirmation from './components/EmailConfirmation';
+import TeamInvitation from './components/TeamInvitation';
 
 function TierLockedScreen({
   title,
@@ -298,6 +299,16 @@ export default function App() {
   );
   const [loginRole, setLoginRole] = useState<'user' | 'employer'>('user');
   const [language, setLanguage] = useState<Language>('fr');
+
+  /* A team invitation link lands on the site root carrying ?equipe=<token>.
+   *
+   * Read once, at mount, and held in state: TeamInvitation takes the token out
+   * of the address bar as soon as it has read it — a credential should not
+   * survive a reload or a screenshot — so re-reading the query string on
+   * every render would unmount the screen half way through joining. */
+  const [hasTeamInvite, setHasTeamInvite] = useState(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('equipe')
+  );
 
   /* Page views for the recruitment app.
    *
@@ -810,6 +821,37 @@ export default function App() {
           setView('dashboard');
         }}
         onFailure={() => setView('landing')}
+      />
+    );
+  }
+
+  /* A colleague arriving from a team invitation email.
+   *
+   * Matched ahead of every other view, like the Google callback above: the
+   * person has no session and usually no account, so nothing downstream can
+   * render for them yet. Accepting hands the session to the same code path the
+   * password login uses, so from here on nothing knows which door they came
+   * through. */
+  if (hasTeamInvite) {
+    return (
+      <TeamInvitation
+        language={language}
+        onJoined={({ user: u }) => {
+          setUser({
+            uid: u.id,
+            email: u.email,
+            displayName: [u.firstName, u.lastName].filter(Boolean).join(' ') || u.email,
+            role: normalizeRole(u.role),
+            recruiterTier: u.recruiterTier,
+            emailVerified: u.emailVerified,
+          });
+          setHasTeamInvite(false);
+          setView('dashboard');
+        }}
+        onDismiss={() => {
+          setHasTeamInvite(false);
+          setView('landing');
+        }}
       />
     );
   }

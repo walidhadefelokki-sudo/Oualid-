@@ -1,4 +1,5 @@
 import prisma from "../utils/prisma";
+import { recruiterTeamIds } from "../utils/companyScope";
 
 /**
  * Preselection, one offer at a time.
@@ -237,11 +238,16 @@ export const listByOffer = async (params: PreselectionByOfferParams) => {
 
   if (!recruiter?.recruiterProfile) return null;
 
+  /* The whole company account: an offer published by a colleague, and the
+   * candidates who answered it, are this company's pipeline rather than that
+   * one person's. */
+  const teamIds = await recruiterTeamIds(params.recruiterUserId);
+
   const term = params.q?.trim();
 
   const applications = await prisma.application.findMany({
     where: {
-      recruiterId: recruiter.recruiterProfile.id,
+      recruiterId: { in: teamIds },
       ...(params.jobId ? { jobId: params.jobId } : {}),
       ...(params.status ? { status: params.status as never } : {}),
       ...(params.preselectedOnly ? { isPreselected: true } : {}),
@@ -276,7 +282,7 @@ export const listByOffer = async (params: PreselectionByOfferParams) => {
    * makes it invisible at exactly the moment it matters. */
   const jobs = await prisma.job.findMany({
     where: {
-      recruiterId: recruiter.recruiterProfile.id,
+      recruiterId: { in: teamIds },
       ...(params.jobId ? { id: params.jobId } : {}),
     },
     select: {

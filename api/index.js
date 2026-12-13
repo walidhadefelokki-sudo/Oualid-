@@ -853,6 +853,51 @@ var sendVerifyEmail = async (email, firstName, verifyUrl) => {
     { from: FROM_REGISTER, text }
   );
 };
+var MEMBER_ROLE_LABEL = {
+  OWNER: "Propri&eacute;taire",
+  ADMIN: "Administrateur",
+  HR_MANAGER: "Responsable RH",
+  RECRUITER: "Recruteur"
+};
+var sendCompanyInvitationEmail = async (email, details) => {
+  const company = escapeForEmail(details.companyName);
+  const inviter = details.inviterName?.trim() ? escapeForEmail(details.inviterName.trim()) : null;
+  const role = MEMBER_ROLE_LABEL[details.role] ?? escapeForEmail(details.role);
+  const body = `
+    ${paragraph("Bonjour,")}
+    ${paragraph(
+    inviter ? `<strong>${inviter}</strong> vous invite &agrave; rejoindre le compte entreprise <strong>${company}</strong> sur Dar L'Emploi, en tant que <strong>${role}</strong>.` : `Vous &ecirc;tes invit&eacute;(e) &agrave; rejoindre le compte entreprise <strong>${company}</strong> sur Dar L'Emploi, en tant que <strong>${role}</strong>.`
+  )}
+    ${paragraph(
+    details.hasAccount ? `Votre adresse poss&egrave;de d&eacute;j&agrave; un compte Dar L'Emploi. Confirmez l'invitation puis connectez-vous normalement : vous retrouverez l'espace de ${company}.` : `Confirmez l'invitation et choisissez votre mot de passe. Vous aurez ensuite acc&egrave;s au m&ecirc;me espace que vos coll&egrave;gues.`
+  )}
+    ${button(details.acceptUrl, details.hasAccount ? "Confirmer l'invitation" : "Rejoindre l&apos;&eacute;quipe")}
+    ${iconList([
+    ["\u{1F4CB}", `Publier et g&eacute;rer les offres de ${company}`],
+    ["\u{1F464}", "Consulter les candidatures et le r&eacute;pertoire CV"],
+    ["\u{1F916}", "Utiliser le filtrage IA et les outils d'&eacute;valuation"]
+  ])}
+    ${paragraph(
+    `Ce lien est valable 7&nbsp;jours et ne fonctionne qu'une fois. Si vous ne connaissez pas ${company}, ignorez simplement ce message : aucun compte ne sera cr&eacute;&eacute;.`
+  )}`;
+  const text = [
+    "Bonjour,",
+    "",
+    inviter ? `${details.inviterName} vous invite \xE0 rejoindre le compte entreprise ${details.companyName} sur Dar L'Emploi, en tant que ${details.role}.` : `Vous \xEAtes invit\xE9(e) \xE0 rejoindre le compte entreprise ${details.companyName} sur Dar L'Emploi, en tant que ${details.role}.`,
+    "",
+    details.hasAccount ? "Votre adresse poss\xE8de d\xE9j\xE0 un compte Dar L'Emploi. Confirmez l'invitation puis connectez-vous normalement." : "Confirmez l'invitation et choisissez votre mot de passe :",
+    details.acceptUrl,
+    "",
+    "Ce lien est valable 7 jours et ne fonctionne qu'une fois.",
+    `Si vous ne connaissez pas ${details.companyName}, ignorez simplement ce message.`
+  ].join("\n");
+  return sendEmail(
+    email,
+    `Invitation \xE0 rejoindre ${details.companyName} \u2014 Dar L'Emploi`,
+    layout(`Rejoignez ${company} sur Dar L'Emploi`, body),
+    { from: FROM_REGISTER, text }
+  );
+};
 var sendApplicationSentEmail = async (email, details) => {
   const greeting = details.firstName?.trim() || "et merci";
   const city = details.city?.trim() || "Non pr&eacute;cis&eacute;e";
@@ -2915,6 +2960,47 @@ var hydrate = async (ids) => {
   return jobs.sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
 };
 
+// server/utils/companyScope.ts
+init_prisma();
+var resolveRecruiterScope = async (userId) => {
+  const profile = await prisma_default.recruiterProfile.findUnique({
+    where: { userId },
+    select: {
+      id: true,
+      companies: {
+        // Oldest first, matching resolveMembership in the company controller:
+        // an account on two companies resolves to the same one in both places.
+        orderBy: { createdAt: "asc" },
+        take: 1,
+        select: { companyId: true, role: true }
+      }
+    }
+  });
+  if (!profile) return null;
+  const membership = profile.companies[0];
+  if (!membership) {
+    return { selfId: profile.id, teamIds: [profile.id], companyId: null, role: null };
+  }
+  const members = await prisma_default.companyMember.findMany({
+    where: { companyId: membership.companyId },
+    select: { recruiterId: true }
+  });
+  return {
+    selfId: profile.id,
+    /* Deduplicated, and with the caller's own id guaranteed present.
+     *
+     * The unique constraint on (companyId, recruiterId) already prevents a
+     * double row, and the caller's membership is one of the rows read above —
+     * but an `in` list that silently drops the caller would lock a recruiter
+     * out of their own offers, so it is cheaper to assert it than to debug it.
+     */
+    teamIds: [.../* @__PURE__ */ new Set([profile.id, ...members.map((m) => m.recruiterId)])],
+    companyId: membership.companyId,
+    role: membership.role
+  };
+};
+var recruiterTeamIds = async (userId) => (await resolveRecruiterScope(userId))?.teamIds ?? [];
+
 // server/controllers/job.controller.ts
 var slugify3 = (title) => {
   const base = title.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
@@ -2987,8 +3073,9 @@ var getRecruiterJobs = async (req, res, next) => {
     if (!user?.recruiterProfile) {
       return next(new AppError("Recruiter profile not found", 404));
     }
+    const teamIds = await recruiterTeamIds(req.user.id);
     const jobs = await prisma_default.job.findMany({
-      where: { recruiterId: user.recruiterProfile.id },
+      where: { recruiterId: { in: teamIds } },
       include: {
         // The sector, so the CV directory can group candidates by the kind of
         // work they applied for rather than only by the individual offer.
@@ -3099,8 +3186,9 @@ var createJob = async (req, res, next) => {
       isFeatured = false;
     }
     if (isFeatured && plan === "PREMIUM") {
+      const teamIds = await recruiterTeamIds(req.user.id);
       const featuredCount = await prisma_default.job.count({
-        where: { recruiterId: user.recruiterProfile.id, featured: true }
+        where: { recruiterId: { in: teamIds }, featured: true }
       });
       if (featuredCount >= 5) {
         isFeatured = false;
@@ -3183,11 +3271,8 @@ var updateJob = async (req, res, next) => {
   try {
     const job = await prisma_default.job.findUnique({ where: { id: req.params.id } });
     if (!job) return next(new AppError("Job not found", 404));
-    const user = await prisma_default.user.findUnique({
-      where: { id: req.user.id },
-      include: { recruiterProfile: true }
-    });
-    if (job.recruiterId !== user?.recruiterProfile?.id && req.user.role !== "ADMIN") {
+    const teamIds = await recruiterTeamIds(req.user.id);
+    if (!teamIds.includes(job.recruiterId) && req.user.role !== "ADMIN") {
       return next(new AppError("You stay in your lane! (Unauthorized)", 403));
     }
     const {
@@ -3219,7 +3304,7 @@ var updateJob = async (req, res, next) => {
       }
       if (nextFeatured && plan === "PREMIUM" && !job.featured) {
         const featuredCount = await prisma_default.job.count({
-          where: { recruiterId: job.recruiterId, featured: true }
+          where: { recruiterId: { in: teamIds }, featured: true }
         });
         if (featuredCount >= 5) {
           return next(
@@ -3264,11 +3349,8 @@ var deleteJob = async (req, res, next) => {
   try {
     const job = await prisma_default.job.findUnique({ where: { id: req.params.id } });
     if (!job) return next(new AppError("Job not found", 404));
-    const user = await prisma_default.user.findUnique({
-      where: { id: req.user.id },
-      include: { recruiterProfile: true }
-    });
-    if (job.recruiterId !== user?.recruiterProfile?.id && req.user.role !== "ADMIN") {
+    const teamIds = await recruiterTeamIds(req.user.id);
+    if (!teamIds.includes(job.recruiterId) && req.user.role !== "ADMIN") {
       return next(new AppError("Unauthorized", 403));
     }
     await prisma_default.job.delete({ where: { id: req.params.id } });
@@ -8142,6 +8224,7 @@ var CandidateScoreService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const application = await prisma_default.application.findUnique({
       where: {
         id: applicationId
@@ -8156,7 +8239,7 @@ var CandidateScoreService = class {
         404
       );
     }
-    if (application.recruiterId !== recruiter.recruiterProfile.id) {
+    if (!teamIds.includes(application.recruiterId)) {
       throw new AppError(
         "Unauthorized.",
         403
@@ -8217,6 +8300,7 @@ var CandidateScoreService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const application = await prisma_default.application.findUnique({
       where: {
         id: applicationId
@@ -8231,7 +8315,7 @@ var CandidateScoreService = class {
         404
       );
     }
-    if (application.recruiterId !== recruiter.recruiterProfile.id) {
+    if (!teamIds.includes(application.recruiterId)) {
       throw new AppError(
         "Unauthorized.",
         403
@@ -8317,7 +8401,8 @@ var CandidateScoreService = class {
           404
         );
       }
-      if (application.recruiterId !== recruiter.recruiterProfile.id) {
+      const teamIds = await recruiterTeamIds(recruiterUserId);
+      if (!teamIds.includes(application.recruiterId)) {
         throw new AppError(
           "Unauthorized.",
           403
@@ -8349,12 +8434,13 @@ var CandidateScoreService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const skip = (page - 1) * limit;
     const [items, total] = await prisma_default.$transaction([
       prisma_default.candidateScore.findMany({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         },
         include: {
@@ -8378,7 +8464,7 @@ var CandidateScoreService = class {
       prisma_default.candidateScore.count({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         }
       })
@@ -8411,18 +8497,19 @@ var CandidateScoreService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const [total, average, highest, lowest] = await prisma_default.$transaction([
       prisma_default.candidateScore.count({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         }
       }),
       prisma_default.candidateScore.aggregate({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         },
         _avg: {
@@ -8432,7 +8519,7 @@ var CandidateScoreService = class {
       prisma_default.candidateScore.findFirst({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         },
         orderBy: {
@@ -8453,7 +8540,7 @@ var CandidateScoreService = class {
       prisma_default.candidateScore.findFirst({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         },
         orderBy: {
@@ -8708,6 +8795,7 @@ var PreselectionService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const application = await prisma_default.application.findUnique({
       where: {
         id: applicationId
@@ -8723,7 +8811,7 @@ var PreselectionService = class {
         404
       );
     }
-    if (application.recruiterId !== recruiter.recruiterProfile.id) {
+    if (!teamIds.includes(application.recruiterId)) {
       throw new AppError(
         "Unauthorized.",
         403
@@ -8857,7 +8945,8 @@ var PreselectionService = class {
           404
         );
       }
-      if (application.recruiterId !== recruiter.recruiterProfile.id) {
+      const teamIds = await recruiterTeamIds(recruiterUserId);
+      if (!teamIds.includes(application.recruiterId)) {
         throw new AppError(
           "Unauthorized.",
           403
@@ -8884,10 +8973,11 @@ var PreselectionService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const preselection = await prisma_default.preselection.findFirst({
       where: {
         applicationId,
-        recruiterId: recruiter.recruiterProfile.id
+        recruiterId: { in: teamIds }
       }
     });
     if (!preselection) {
@@ -8924,9 +9014,10 @@ var PreselectionService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const skip = (page - 1) * limit;
     const where = {
-      recruiterId: recruiter.recruiterProfile.id
+      recruiterId: { in: teamIds }
     };
     if (status) {
       where.status = status;
@@ -9000,6 +9091,7 @@ var PreselectionService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const [
       total,
       shortlisted,
@@ -9009,30 +9101,30 @@ var PreselectionService = class {
     ] = await prisma_default.$transaction([
       prisma_default.preselection.count({
         where: {
-          recruiterId: recruiter.recruiterProfile.id
+          recruiterId: { in: teamIds }
         }
       }),
       prisma_default.preselection.count({
         where: {
-          recruiterId: recruiter.recruiterProfile.id,
+          recruiterId: { in: teamIds },
           status: PreselectionStatus.SHORTLISTED
         }
       }),
       prisma_default.preselection.count({
         where: {
-          recruiterId: recruiter.recruiterProfile.id,
+          recruiterId: { in: teamIds },
           status: PreselectionStatus.REJECTED
         }
       }),
       prisma_default.preselection.count({
         where: {
-          recruiterId: recruiter.recruiterProfile.id,
+          recruiterId: { in: teamIds },
           status: PreselectionStatus.PENDING
         }
       }),
       prisma_default.preselection.aggregate({
         where: {
-          recruiterId: recruiter.recruiterProfile.id
+          recruiterId: { in: teamIds }
         },
         _avg: {
           finalScore: true
@@ -9065,9 +9157,10 @@ var PreselectionService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     return prisma_default.preselection.findMany({
       where: {
-        recruiterId: recruiter.recruiterProfile.id
+        recruiterId: { in: teamIds }
       },
       include: {
         application: {
@@ -9731,13 +9824,14 @@ var AIAnalysisService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const skip = (page - 1) * limit;
     const [items, total] = await prisma_default.$transaction([
       prisma_default.aIAnalysis.findMany({
         where: {
           status: AIAnalysisStatus.COMPLETED,
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         },
         include: {
@@ -9762,19 +9856,15 @@ var AIAnalysisService = class {
         where: {
           status: AIAnalysisStatus.COMPLETED,
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         }
       })
     ]);
     const pendingCount = await prisma_default.application.count({
-      where: this.needsAnalysisWhere(
-        recruiter.recruiterProfile.id
-      )
+      where: this.needsAnalysisWhere(teamIds)
     });
-    const thinOffers = await this.findThinOffers(
-      recruiter.recruiterProfile.id
-    );
+    const thinOffers = await this.findThinOffers(teamIds);
     return {
       items,
       pendingCount,
@@ -9802,11 +9892,11 @@ var AIAnalysisService = class {
    * requirement as "not asked" rather than as a failure, but no amount of
    * careful scoring invents detail the offer never gave.
    */
-  async findThinOffers(recruiterProfileId) {
+  async findThinOffers(recruiterProfileIds) {
     const MIN_DESCRIPTION2 = 200;
     const jobs = await prisma_default.job.findMany({
       where: {
-        recruiterId: recruiterProfileId,
+        recruiterId: { in: recruiterProfileIds },
         status: "PUBLISHED",
         // Only offers somebody actually applied to: an advert with no
         // candidates has no score to explain yet.
@@ -9846,6 +9936,7 @@ var AIAnalysisService = class {
         404
       );
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const [
       total,
       average,
@@ -9855,14 +9946,14 @@ var AIAnalysisService = class {
       prisma_default.aIAnalysis.count({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         }
       }),
       prisma_default.aIAnalysis.aggregate({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         },
         _avg: {
@@ -9872,7 +9963,7 @@ var AIAnalysisService = class {
       prisma_default.aIAnalysis.findFirst({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         },
         orderBy: {
@@ -9882,7 +9973,7 @@ var AIAnalysisService = class {
       prisma_default.aIAnalysis.findFirst({
         where: {
           application: {
-            recruiterId: recruiter.recruiterProfile.id
+            recruiterId: { in: teamIds }
           }
         },
         orderBy: {
@@ -9916,7 +10007,7 @@ var AIAnalysisService = class {
    * FAILED rows are only included when explicitly asked for, otherwise a CV
    * that can never be read (a legacy .doc, say) would be retried forever.
    */
-  needsAnalysisWhere(recruiterProfileId, retryFailed = false) {
+  needsAnalysisWhere(recruiterProfileIds, retryFailed = false) {
     const staleBefore = new Date(Date.now() - 3 * 60 * 1e3);
     const states = [
       { aianalysis: { is: null } },
@@ -9952,7 +10043,7 @@ var AIAnalysisService = class {
       });
     }
     return {
-      recruiterId: recruiterProfileId,
+      recruiterId: { in: recruiterProfileIds },
       cvId: { not: null },
       OR: states
     };
@@ -9973,10 +10064,8 @@ var AIAnalysisService = class {
     if (!recruiter?.recruiterProfile) {
       throw new AppError("Recruiter profile not found.", 404);
     }
-    const where = this.needsAnalysisWhere(
-      recruiter.recruiterProfile.id,
-      retryFailed
-    );
+    const teamIds = await recruiterTeamIds(recruiterUserId);
+    const where = this.needsAnalysisWhere(teamIds, retryFailed);
     const batch = await prisma_default.application.findMany({
       where,
       select: { id: true },
@@ -9996,9 +10085,7 @@ var AIAnalysisService = class {
       }
     });
     const remaining = await prisma_default.application.count({
-      where: this.needsAnalysisWhere(
-        recruiter.recruiterProfile.id
-      )
+      where: this.needsAnalysisWhere(teamIds)
     });
     return {
       processed: batch.length,
@@ -10070,7 +10157,9 @@ var searchSql = (q) => {
   return Prisma7.join(perTerm, " AND ");
 };
 var matchingCandidates = async (p, skip, take) => {
-  const where = [Prisma7.sql`a."recruiterId" = ${p.recruiterProfileId}`];
+  const where = [
+    Prisma7.sql`a."recruiterId" IN (${Prisma7.join(p.recruiterProfileIds)})`
+  ];
   const having = [];
   if (p.jobId) where.push(Prisma7.sql`a."jobId" = ${p.jobId}`);
   if (p.wilaya) {
@@ -10117,10 +10206,13 @@ var matchingCandidates = async (p, skip, take) => {
               max(a."appliedAt") DESC
      LIMIT ${take} OFFSET ${skip}`;
 };
-var hydrate2 = async (candidateIds, recruiterProfileId) => {
+var hydrate2 = async (candidateIds, recruiterProfileIds) => {
   if (!candidateIds.length) return [];
   const applications = await prisma_default.application.findMany({
-    where: { candidateId: { in: candidateIds }, recruiterId: recruiterProfileId },
+    where: {
+      candidateId: { in: candidateIds },
+      recruiterId: { in: recruiterProfileIds }
+    },
     orderBy: { appliedAt: "desc" },
     select: {
       id: true,
@@ -10233,7 +10325,7 @@ var searchCvDirectory = async (params) => {
         FROM "Application" a
         JOIN "CandidateProfile" cp ON cp.id = a."candidateId"
         JOIN "User" u ON u.id = cp."userId"
-       WHERE a."recruiterId" = ${params.recruiterProfileId}
+       WHERE a."recruiterId" IN (${Prisma7.join(params.recruiterProfileIds)})
          AND u."deletedAt" IS NULL
          AND u."status" <> 'DELETED'::"AccountStatus"`
   ]);
@@ -10241,7 +10333,7 @@ var searchCvDirectory = async (params) => {
   return {
     candidates: await hydrate2(
       rows.map((r) => r.id),
-      params.recruiterProfileId
+      params.recruiterProfileIds
     ),
     total,
     totalAll: Number(everyone[0]?.total ?? 0),
@@ -10420,11 +10512,8 @@ var getJobApplications = async (req, res, next) => {
       include: { recruiter: true }
     });
     if (!job) return next(new AppError("Job not found", 404));
-    const user = await prisma_default.user.findUnique({
-      where: { id: req.user.id },
-      include: { recruiterProfile: true }
-    });
-    if (job.recruiterId !== user?.recruiterProfile?.id && req.user.role !== "ADMIN") {
+    const teamIds = await recruiterTeamIds(req.user.id);
+    if (!teamIds.includes(job.recruiterId) && req.user.role !== "ADMIN") {
       return next(new AppError("Unauthorized", 403));
     }
     const applications = await prisma_default.application.findMany({
@@ -10509,11 +10598,8 @@ var updateApplicationStatus = async (req, res, next) => {
       }
     });
     if (!application) return next(new AppError("Application not found", 404));
-    const user = await prisma_default.user.findUnique({
-      where: { id: req.user.id },
-      include: { recruiterProfile: true }
-    });
-    if (application.job.recruiterId !== user?.recruiterProfile?.id && req.user.role !== "ADMIN") {
+    const teamIds = await recruiterTeamIds(req.user.id);
+    if (!teamIds.includes(application.job.recruiterId) && req.user.role !== "ADMIN") {
       return next(new AppError("Unauthorized", 403));
     }
     const updatedApplication = await prisma_default.application.update({
@@ -10556,7 +10642,9 @@ var getCvDirectory = async (req, res, next) => {
     };
     const str = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
     const result = await searchCvDirectory({
-      recruiterProfileId: me.recruiterProfile.id,
+      // The whole company's applicants: a colleague's candidates belong in
+      // the directory the company pays for.
+      recruiterProfileIds: await recruiterTeamIds(req.user.id),
       q: str(req.query.q),
       jobId: str(req.query.jobId),
       wilaya: str(req.query.wilaya),
@@ -13138,10 +13226,11 @@ var listByOffer = async (params) => {
     select: { recruiterProfile: { select: { id: true } } }
   });
   if (!recruiter?.recruiterProfile) return null;
+  const teamIds = await recruiterTeamIds(params.recruiterUserId);
   const term = params.q?.trim();
   const applications = await prisma_default.application.findMany({
     where: {
-      recruiterId: recruiter.recruiterProfile.id,
+      recruiterId: { in: teamIds },
       ...params.jobId ? { jobId: params.jobId } : {},
       ...params.status ? { status: params.status } : {},
       ...params.preselectedOnly ? { isPreselected: true } : {},
@@ -13168,7 +13257,7 @@ var listByOffer = async (params) => {
   });
   const jobs = await prisma_default.job.findMany({
     where: {
-      recruiterId: recruiter.recruiterProfile.id,
+      recruiterId: { in: teamIds },
       ...params.jobId ? { id: params.jobId } : {}
     },
     select: {
@@ -13938,6 +14027,200 @@ import { Router as Router9 } from "express";
 
 // server/controllers/company.controller.ts
 init_prisma();
+
+// server/services/companyInvitation.service.ts
+init_prisma();
+import crypto9 from "crypto";
+import bcrypt3 from "bcryptjs";
+var TTL_MS2 = 7 * 24 * 60 * 60 * 1e3;
+var digest2 = (raw) => crypto9.createHash("sha256").update(raw).digest("hex");
+var normaliseEmail = (value) => String(value ?? "").trim().toLowerCase();
+var INVITABLE_ROLES = ["ADMIN", "HR_MANAGER", "RECRUITER"];
+var isInvitableRole = (value) => typeof value === "string" && INVITABLE_ROLES.includes(value);
+var invitationUrl = (token) => {
+  const base = (process.env.APP_URL || "https://www.darlemploi.dz").replace(/\/$/, "");
+  return `${base}/?equipe=${encodeURIComponent(token)}`;
+};
+var issueCompanyInvitation = async (params) => {
+  const email = normaliseEmail(params.email);
+  const existing = await prisma_default.user.findUnique({
+    where: { email },
+    select: {
+      id: true,
+      recruiterProfile: {
+        select: { id: true, companies: { select: { companyId: true } } }
+      }
+    }
+  });
+  const memberships = existing?.recruiterProfile?.companies ?? [];
+  if (memberships.some((m) => m.companyId === params.companyId)) {
+    return { ok: false, reason: "already-member" };
+  }
+  if (memberships.length) {
+    return { ok: false, reason: "already-elsewhere" };
+  }
+  const raw = crypto9.randomBytes(32).toString("base64url");
+  const [, invitation] = await prisma_default.$transaction([
+    prisma_default.companyInvitation.updateMany({
+      where: {
+        companyId: params.companyId,
+        email,
+        acceptedAt: null,
+        revokedAt: null
+      },
+      data: { revokedAt: /* @__PURE__ */ new Date() }
+    }),
+    prisma_default.companyInvitation.create({
+      data: {
+        companyId: params.companyId,
+        email,
+        role: params.role,
+        tokenHash: digest2(raw),
+        invitedById: params.invitedById,
+        expiresAt: new Date(Date.now() + TTL_MS2)
+      },
+      select: { id: true }
+    })
+  ]);
+  return { ok: true, token: raw, invitationId: invitation.id };
+};
+var lookupCompanyInvitation = async (raw) => {
+  if (!raw || typeof raw !== "string") return { ok: false, reason: "invalid" };
+  const invitation = await prisma_default.companyInvitation.findUnique({
+    where: { tokenHash: digest2(raw) },
+    select: {
+      email: true,
+      role: true,
+      expiresAt: true,
+      acceptedAt: true,
+      revokedAt: true,
+      company: { select: { name: true, logo: { select: { url: true } } } },
+      invitedBy: { select: { firstName: true, lastName: true } }
+    }
+  });
+  if (!invitation) return { ok: false, reason: "invalid" };
+  if (invitation.revokedAt) return { ok: false, reason: "revoked" };
+  if (invitation.acceptedAt) return { ok: false, reason: "accepted" };
+  if (invitation.expiresAt.getTime() < Date.now()) return { ok: false, reason: "expired" };
+  const inviter = [invitation.invitedBy?.firstName, invitation.invitedBy?.lastName].filter(Boolean).join(" ").trim();
+  const account = await prisma_default.user.findUnique({
+    where: { email: invitation.email },
+    select: { id: true }
+  });
+  return {
+    ok: true,
+    preview: {
+      email: invitation.email,
+      role: invitation.role,
+      companyName: invitation.company.name,
+      companyLogoUrl: invitation.company.logo?.url ?? null,
+      invitedByName: inviter || null,
+      expiresAt: invitation.expiresAt,
+      hasAccount: !!account
+    }
+  };
+};
+var acceptCompanyInvitation = async (params) => {
+  if (!params.token || typeof params.token !== "string") {
+    return { ok: false, reason: "invalid" };
+  }
+  const invitation = await prisma_default.companyInvitation.findUnique({
+    where: { tokenHash: digest2(params.token) },
+    select: {
+      id: true,
+      companyId: true,
+      email: true,
+      role: true,
+      expiresAt: true,
+      acceptedAt: true,
+      revokedAt: true,
+      company: { select: { name: true } }
+    }
+  });
+  if (!invitation) return { ok: false, reason: "invalid" };
+  if (invitation.revokedAt) return { ok: false, reason: "revoked" };
+  if (invitation.acceptedAt) return { ok: false, reason: "accepted" };
+  if (invitation.expiresAt.getTime() < Date.now()) return { ok: false, reason: "expired" };
+  const existing = await prisma_default.user.findUnique({
+    where: { email: invitation.email },
+    select: {
+      id: true,
+      role: true,
+      recruiterProfile: {
+        select: { id: true, companies: { select: { companyId: true } } }
+      }
+    }
+  });
+  if (existing && existing.role !== "RECRUITER") {
+    return { ok: false, reason: "not-a-recruiter" };
+  }
+  const memberships = existing?.recruiterProfile?.companies ?? [];
+  if (memberships.some((m) => m.companyId === invitation.companyId)) {
+    await prisma_default.companyInvitation.update({
+      where: { id: invitation.id },
+      data: { acceptedAt: /* @__PURE__ */ new Date() },
+      select: { id: true }
+    });
+    return { ok: true, userId: existing.id, companyName: invitation.company.name };
+  }
+  if (memberships.length) return { ok: false, reason: "already-elsewhere" };
+  const userId = await prisma_default.$transaction(async (tx) => {
+    let id = existing?.id ?? null;
+    let recruiterProfileId = existing?.recruiterProfile?.id ?? null;
+    if (!id) {
+      const created = await tx.user.create({
+        data: {
+          email: invitation.email,
+          password: await bcrypt3.hash(params.password, 12),
+          role: "RECRUITER",
+          firstName: params.firstName?.trim() || null,
+          lastName: params.lastName?.trim() || null,
+          /* The link in the mailbox is the proof. Clicking it shows the
+           * person reads that address, which is exactly what email
+           * confirmation asks for — so this account starts ACTIVE and
+           * confirmed rather than nagging them to confirm an address they
+           * just demonstrated they can read. */
+          emailVerified: true,
+          status: "ACTIVE",
+          recruiterProfile: { create: {} }
+        },
+        select: { id: true, recruiterProfile: { select: { id: true } } }
+      });
+      id = created.id;
+      recruiterProfileId = created.recruiterProfile.id;
+    } else if (!recruiterProfileId) {
+      const profile = await tx.recruiterProfile.create({
+        data: { userId: id },
+        select: { id: true }
+      });
+      recruiterProfileId = profile.id;
+    }
+    await tx.companyMember.create({
+      data: {
+        companyId: invitation.companyId,
+        recruiterId: recruiterProfileId,
+        role: invitation.role
+      },
+      select: { id: true }
+    });
+    await tx.companyInvitation.update({
+      where: { id: invitation.id },
+      data: { acceptedAt: /* @__PURE__ */ new Date() },
+      select: { id: true }
+    });
+    return id;
+  });
+  return { ok: true, userId, companyName: invitation.company.name };
+};
+
+// server/controllers/company.controller.ts
+var CAN_MANAGE_TEAM = ["OWNER", "ADMIN"];
+var INVITATION_REFUSALS = {
+  invalid: "Ce lien d'invitation n'est pas valide.",
+  expired: "Cette invitation a expir\xE9. Demandez \xE0 votre coll\xE8gue de la renvoyer.",
+  revoked: "Cette invitation a \xE9t\xE9 annul\xE9e.",
+  accepted: "Cette invitation a d\xE9j\xE0 \xE9t\xE9 utilis\xE9e. Connectez-vous avec votre mot de passe."
+};
 var companySelect = {
   id: true,
   name: true,
@@ -13981,33 +14264,66 @@ var getMyCompany = async (req, res, next) => {
 var getMyCompanyMembers = async (req, res, next) => {
   try {
     const membership = await resolveMembership(req.user.id);
-    const members = await prisma_default.companyMember.findMany({
-      where: { companyId: membership.companyId },
-      orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        role: true,
-        createdAt: true,
-        recruiter: {
-          select: {
-            // Explicit: a member list has no business carrying password
-            // hashes or anything else off the user record.
-            user: {
-              select: {
-                id: true,
-                firstName: true,
-                lastName: true,
-                email: true,
-                status: true
+    const [members, invitations] = await Promise.all([
+      prisma_default.companyMember.findMany({
+        where: { companyId: membership.companyId },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          role: true,
+          createdAt: true,
+          recruiter: {
+            select: {
+              // Explicit: a member list has no business carrying password
+              // hashes or anything else off the user record.
+              user: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  email: true,
+                  status: true
+                }
               }
             }
           }
         }
-      }
-    });
+      }),
+      /* Still waiting. An expired invitation is left out rather than listed as
+       * pending: the link no longer works, so showing it would tell the owner
+       * somebody can still join when they cannot. */
+      prisma_default.companyInvitation.findMany({
+        where: {
+          companyId: membership.companyId,
+          acceptedAt: null,
+          revokedAt: null,
+          expiresAt: { gt: /* @__PURE__ */ new Date() }
+        },
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          email: true,
+          role: true,
+          createdAt: true,
+          expiresAt: true,
+          invitedBy: { select: { firstName: true, lastName: true } }
+        }
+      })
+    ]);
     res.status(200).json({
       status: "success",
       data: {
+        // Who may invite or remove, so the panel can hide the buttons it would
+        // only be refused for. The server decides either way.
+        canManageTeam: CAN_MANAGE_TEAM.includes(membership.role) || req.user.role === "ADMIN",
+        invitations: invitations.map((i) => ({
+          id: i.id,
+          email: i.email,
+          role: i.role,
+          sentAt: i.createdAt,
+          expiresAt: i.expiresAt,
+          invitedByName: [i.invitedBy?.firstName, i.invitedBy?.lastName].filter(Boolean).join(" ").trim() || null
+        })),
         members: members.map((m) => ({
           id: m.id,
           role: m.role,
@@ -14203,14 +14519,196 @@ var getMySubscription = async (req, res, next) => {
     next(err);
   }
 };
+var inviteCompanyMember = async (req, res, next) => {
+  try {
+    const membership = await resolveMembership(req.user.id);
+    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user.role !== "ADMIN") {
+      return next(
+        new AppError("Seul le propri\xE9taire du compte peut inviter un coll\xE8gue.", 403)
+      );
+    }
+    const email = normaliseEmail(req.body?.email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return next(new AppError("Entrez une adresse e-mail valide.", 400));
+    }
+    const role = isInvitableRole(req.body?.role) ? req.body.role : "RECRUITER";
+    const issued = await issueCompanyInvitation({
+      companyId: membership.companyId,
+      email,
+      role,
+      invitedById: req.user.id
+    });
+    if (issued.ok === false) {
+      return next(
+        new AppError(
+          issued.reason === "already-member" ? "Cette personne fait d\xE9j\xE0 partie de votre \xE9quipe." : "Cette adresse est d\xE9j\xE0 rattach\xE9e \xE0 un autre compte entreprise.",
+          400,
+          issued.reason === "already-member" ? "ALREADY_MEMBER" : "ALREADY_ELSEWHERE"
+        )
+      );
+    }
+    const account = await prisma_default.user.findUnique({
+      where: { email },
+      select: { id: true }
+    });
+    const inviter = await prisma_default.user.findUnique({
+      where: { id: req.user.id },
+      select: { firstName: true, lastName: true }
+    });
+    await deliverEmail(
+      "Company invitation",
+      () => sendCompanyInvitationEmail(email, {
+        companyName: membership.company.name,
+        inviterName: [inviter?.firstName, inviter?.lastName].filter(Boolean).join(" "),
+        role,
+        acceptUrl: invitationUrl(issued.token),
+        hasAccount: !!account
+      })
+    );
+    res.status(201).json({
+      status: "success",
+      data: { invitation: { id: issued.invitationId, email, role } }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+var revokeCompanyInvitation = async (req, res, next) => {
+  try {
+    const membership = await resolveMembership(req.user.id);
+    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user.role !== "ADMIN") {
+      return next(
+        new AppError("Seul le propri\xE9taire du compte peut annuler une invitation.", 403)
+      );
+    }
+    const result = await prisma_default.companyInvitation.updateMany({
+      where: {
+        id: req.params.id,
+        companyId: membership.companyId,
+        acceptedAt: null,
+        revokedAt: null
+      },
+      data: { revokedAt: /* @__PURE__ */ new Date() }
+    });
+    if (result.count === 0) {
+      return next(new AppError("Cette invitation n'est plus en attente.", 404));
+    }
+    res.status(200).json({ status: "success", data: null });
+  } catch (err) {
+    next(err);
+  }
+};
+var removeCompanyMember = async (req, res, next) => {
+  try {
+    const membership = await resolveMembership(req.user.id);
+    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user.role !== "ADMIN") {
+      return next(
+        new AppError("Seul le propri\xE9taire du compte peut retirer un membre.", 403)
+      );
+    }
+    const target = await prisma_default.companyMember.findFirst({
+      where: { id: req.params.id, companyId: membership.companyId },
+      select: { id: true, role: true, recruiterId: true }
+    });
+    if (!target) return next(new AppError("Ce membre est introuvable.", 404));
+    if (target.role === "OWNER") {
+      return next(
+        new AppError("Le propri\xE9taire du compte ne peut pas \xEAtre retir\xE9.", 400)
+      );
+    }
+    if (target.recruiterId === membership.recruiterId) {
+      return next(new AppError("Vous ne pouvez pas vous retirer vous-m\xEAme.", 400));
+    }
+    await prisma_default.companyMember.delete({ where: { id: target.id } });
+    res.status(200).json({ status: "success", data: null });
+  } catch (err) {
+    next(err);
+  }
+};
+var getCompanyInvitation = async (req, res, next) => {
+  try {
+    const result = await lookupCompanyInvitation(req.params.token);
+    if (result.ok === false) {
+      return next(
+        new AppError(INVITATION_REFUSALS[result.reason], 400, result.reason.toUpperCase())
+      );
+    }
+    res.status(200).json({ status: "success", data: { invitation: result.preview } });
+  } catch (err) {
+    next(err);
+  }
+};
+var acceptCompanyInvitationHandler = async (req, res, next) => {
+  try {
+    const token = req.params.token;
+    const preview = await lookupCompanyInvitation(token);
+    if (preview.ok === false) {
+      return next(
+        new AppError(INVITATION_REFUSALS[preview.reason], 400, preview.reason.toUpperCase())
+      );
+    }
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    if (!preview.preview.hasAccount) {
+      const check = checkPassword(password);
+      if (!check.ok) return next(new AppError(check.message, 400));
+      if (!String(req.body?.firstName ?? "").trim()) {
+        return next(new AppError("Votre pr\xE9nom est requis.", 400));
+      }
+    }
+    const accepted = await acceptCompanyInvitation({
+      token,
+      firstName: req.body?.firstName,
+      lastName: req.body?.lastName,
+      password
+    });
+    if (accepted.ok === false) {
+      return next(
+        new AppError(
+          accepted.reason === "not-a-recruiter" ? "Cette adresse est d\xE9j\xE0 utilis\xE9e par un compte candidat. Invitez une autre adresse." : accepted.reason === "already-elsewhere" ? "Cette adresse est d\xE9j\xE0 rattach\xE9e \xE0 un autre compte entreprise." : INVITATION_REFUSALS[accepted.reason],
+          400,
+          accepted.reason.toUpperCase()
+        )
+      );
+    }
+    const user = await prisma_default.user.findUnique({
+      where: { id: accepted.userId },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        firstName: true,
+        lastName: true,
+        emailVerified: true
+      }
+    });
+    res.status(200).json({
+      status: "success",
+      token: signToken(accepted.userId, "RECRUITER"),
+      data: {
+        companyName: accepted.companyName,
+        user: {
+          ...user,
+          recruiterTier: mapPlanToTier(await getRecruiterPlan(accepted.userId))
+        }
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
 
 // server/routes/company.routes.ts
 var router9 = Router9();
+router9.get("/invitations/:token", getCompanyInvitation);
+router9.post("/invitations/:token/accept", acceptCompanyInvitationHandler);
 router9.use(protect);
 router9.use(restrictTo("RECRUITER", "ADMIN"));
 router9.get("/me", getMyCompany);
 router9.get("/me/subscription", getMySubscription);
 router9.get("/me/members", getMyCompanyMembers);
+router9.post("/me/members/invite", inviteCompanyMember);
+router9.delete("/me/members/:id", removeCompanyMember);
+router9.delete("/me/invitations/:id", revokeCompanyInvitation);
 router9.patch("/me", updateMyCompany);
 router9.patch("/me/logo", handleAvatarUpload, updateMyCompanyLogo);
 var company_routes_default = router9;
@@ -14817,10 +15315,11 @@ var OralPresentationService = class {
       if (!requester?.recruiterProfile) {
         throw new AppError("Recruiter profile not found.", 404);
       }
+      const teamIds = await recruiterTeamIds(requesterUserId);
       const hasApplication = await prisma_default.application.findFirst({
         where: {
           candidateId,
-          recruiterId: requester.recruiterProfile.id
+          recruiterId: { in: teamIds }
         },
         select: { id: true }
       });
@@ -14846,6 +15345,7 @@ var OralPresentationService = class {
     if (!recruiter?.recruiterProfile) {
       throw new AppError("Recruiter profile not found.", 404);
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const presentation = await prisma_default.oralPresentation.findUnique({
       where: { candidateId }
     });
@@ -14855,7 +15355,7 @@ var OralPresentationService = class {
     const hasApplication = await prisma_default.application.findFirst({
       where: {
         candidateId,
-        recruiterId: recruiter.recruiterProfile.id
+        recruiterId: { in: teamIds }
       },
       select: { id: true }
     });
@@ -14928,11 +15428,12 @@ var OralPresentationService = class {
     if (!recruiter?.recruiterProfile) {
       throw new AppError("Recruiter profile not found.", 404);
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const skip = (page - 1) * limit;
     const where = {
       candidate: {
         applications: {
-          some: { recruiterId: recruiter.recruiterProfile.id }
+          some: { recruiterId: { in: teamIds } }
         }
       }
     };
@@ -14982,10 +15483,11 @@ var OralPresentationService = class {
     if (!recruiter?.recruiterProfile) {
       throw new AppError("Recruiter profile not found.", 404);
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const baseWhere = {
       candidate: {
         applications: {
-          some: { recruiterId: recruiter.recruiterProfile.id }
+          some: { recruiterId: { in: teamIds } }
         }
       }
     };
@@ -15578,11 +16080,12 @@ var QuizService = class {
       if (!requester?.recruiterProfile) {
         throw new AppError("Recruiter profile not found.", 404);
       }
+      const teamIds = await recruiterTeamIds(requesterUserId);
       const candidateProfileId = attempt.candidate.candidateProfile?.id;
       const hasApplication = candidateProfileId && await prisma_default.application.findFirst({
         where: {
           candidateId: candidateProfileId,
-          recruiterId: requester.recruiterProfile.id
+          recruiterId: { in: teamIds }
         },
         select: { id: true }
       });
@@ -15604,12 +16107,13 @@ var QuizService = class {
     if (!recruiter?.recruiterProfile) {
       throw new AppError("Recruiter profile not found.", 404);
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const skip = (page - 1) * limit;
     const where = {
       candidate: {
         candidateProfile: {
           applications: {
-            some: { recruiterId: recruiter.recruiterProfile.id }
+            some: { recruiterId: { in: teamIds } }
           }
         }
       }
@@ -15659,11 +16163,12 @@ var QuizService = class {
     if (!recruiter?.recruiterProfile) {
       throw new AppError("Recruiter profile not found.", 404);
     }
+    const teamIds = await recruiterTeamIds(recruiterUserId);
     const baseWhere = {
       candidate: {
         candidateProfile: {
           applications: {
-            some: { recruiterId: recruiter.recruiterProfile.id }
+            some: { recruiterId: { in: teamIds } }
           }
         }
       }
@@ -16213,8 +16718,12 @@ var assertCanViewCandidate = async (req, candidateProfileId) => {
     throw new AppError("Recruiter profile not found.", 403);
   }
   if (await getRecruiterPlan(req.user.id) === "CORPORATE") return;
+  const teamIds = await recruiterTeamIds(req.user.id);
   const hasApplied = await prisma_default.application.findFirst({
-    where: { candidateId: candidateProfileId, job: { recruiterId: recruiter.id } },
+    where: {
+      candidateId: candidateProfileId,
+      job: { recruiterId: { in: teamIds } }
+    },
     select: { id: true }
   });
   if (!hasApplied) {
@@ -16954,6 +17463,7 @@ function createApp() {
   app2.use("/api/auth/verify-email", authLimiter);
   app2.use("/api/auth/me/password", authLimiter);
   app2.use("/api/auth/resend-verification", authLimiter);
+  app2.use("/api/companies/invitations", authLimiter);
   const contactLimiter = rateLimit({
     windowMs: 60 * 60 * 1e3,
     limit: 10,

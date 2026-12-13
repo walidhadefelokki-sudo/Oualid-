@@ -912,6 +912,93 @@ export const sendVerifyEmail = async (
   );
 };
 
+/** CompanyMemberRole, as a recipient would read it. */
+const MEMBER_ROLE_LABEL: Record<string, string> = {
+  OWNER: 'Propri&eacute;taire',
+  ADMIN: 'Administrateur',
+  HR_MANAGER: 'Responsable RH',
+  RECRUITER: 'Recruteur',
+};
+
+export interface CompanyInvitationDetails {
+  companyName: string;
+  /** Who sent it, when their name is on the account. */
+  inviterName?: string | null;
+  role: string;
+  acceptUrl: string;
+  /** True when the address already has a Dar L'Emploi account, which changes
+   *  what the link asks for: signing in rather than choosing a password. */
+  hasAccount: boolean;
+}
+
+/**
+ * An invitation to join a company account.
+ *
+ * Addressed to someone who may never have heard of us, so it names the company
+ * and the person who invited them before it asks for anything — an email that
+ * opens with "create your password" and no context reads as phishing, which is
+ * exactly what a recipient should suspect of it.
+ *
+ * The company name comes from a field the owner types, so it is escaped: it
+ * would otherwise be a way to put working markup into a message that arrives
+ * under Dar L'Emploi branding.
+ */
+export const sendCompanyInvitationEmail = async (
+  email: string,
+  details: CompanyInvitationDetails
+) => {
+  const company = escapeForEmail(details.companyName);
+  const inviter = details.inviterName?.trim()
+    ? escapeForEmail(details.inviterName.trim())
+    : null;
+  const role = MEMBER_ROLE_LABEL[details.role] ?? escapeForEmail(details.role);
+
+  const body = `
+    ${paragraph('Bonjour,')}
+    ${paragraph(
+      inviter
+        ? `<strong>${inviter}</strong> vous invite &agrave; rejoindre le compte entreprise <strong>${company}</strong> sur Dar L'Emploi, en tant que <strong>${role}</strong>.`
+        : `Vous &ecirc;tes invit&eacute;(e) &agrave; rejoindre le compte entreprise <strong>${company}</strong> sur Dar L'Emploi, en tant que <strong>${role}</strong>.`
+    )}
+    ${paragraph(
+      details.hasAccount
+        ? `Votre adresse poss&egrave;de d&eacute;j&agrave; un compte Dar L'Emploi. Confirmez l'invitation puis connectez-vous normalement : vous retrouverez l'espace de ${company}.`
+        : `Confirmez l'invitation et choisissez votre mot de passe. Vous aurez ensuite acc&egrave;s au m&ecirc;me espace que vos coll&egrave;gues.`
+    )}
+    ${button(details.acceptUrl, details.hasAccount ? "Confirmer l'invitation" : 'Rejoindre l&apos;&eacute;quipe')}
+    ${iconList([
+      ['📋', `Publier et g&eacute;rer les offres de ${company}`],
+      ['👤', 'Consulter les candidatures et le r&eacute;pertoire CV'],
+      ['🤖', "Utiliser le filtrage IA et les outils d'&eacute;valuation"],
+    ])}
+    ${paragraph(
+      `Ce lien est valable 7&nbsp;jours et ne fonctionne qu'une fois. Si vous ne connaissez pas ${company}, ignorez simplement ce message : aucun compte ne sera cr&eacute;&eacute;.`
+    )}`;
+
+  const text = [
+    'Bonjour,',
+    '',
+    inviter
+      ? `${details.inviterName} vous invite à rejoindre le compte entreprise ${details.companyName} sur Dar L'Emploi, en tant que ${details.role}.`
+      : `Vous êtes invité(e) à rejoindre le compte entreprise ${details.companyName} sur Dar L'Emploi, en tant que ${details.role}.`,
+    '',
+    details.hasAccount
+      ? "Votre adresse possède déjà un compte Dar L'Emploi. Confirmez l'invitation puis connectez-vous normalement."
+      : "Confirmez l'invitation et choisissez votre mot de passe :",
+    details.acceptUrl,
+    '',
+    "Ce lien est valable 7 jours et ne fonctionne qu'une fois.",
+    `Si vous ne connaissez pas ${details.companyName}, ignorez simplement ce message.`,
+  ].join('\n');
+
+  return sendEmail(
+    email,
+    `Invitation à rejoindre ${details.companyName} — Dar L'Emploi`,
+    layout(`Rejoignez ${company} sur Dar L'Emploi`, body),
+    { from: FROM_REGISTER, text }
+  );
+};
+
 /* -------------------------------------------------------------------------- */
 /*                       Transactional confirmations — info@                  */
 /* -------------------------------------------------------------------------- */

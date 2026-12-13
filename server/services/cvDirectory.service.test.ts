@@ -39,7 +39,7 @@ let jobB1: string;
 const names = (r: { candidates: unknown[] }) => (r.candidates as any[]).map((c) => c.fullName);
 
 const search = (params: Partial<Parameters<typeof directory.searchCvDirectory>[0]> = {}) =>
-  directory.searchCvDirectory({ recruiterProfileId: recruiterA, ...params });
+  directory.searchCvDirectory({ recruiterProfileIds: [recruiterA], ...params });
 
 const wipe = async () => {
   await prisma.job.deleteMany({ where: { slug: { startsWith: TAG } } });
@@ -241,7 +241,7 @@ describe("scope", () => {
   });
 
   it("gives the other recruiter their own list", async () => {
-    const result = await directory.searchCvDirectory({ recruiterProfileId: recruiterB });
+    const result = await directory.searchCvDirectory({ recruiterProfileIds: [recruiterB] });
     expect(names(result)).toEqual(["Yacine Toumi"]);
   });
 

@@ -8,6 +8,7 @@ import { consumePosting } from "../services/postingQuota.service";
 import { getRecruiterPlan } from "../middleware/tier.middleware";
 import { getMatchedJobsForCandidate } from "../services/jobMatch.service";
 import { searchJobs } from "../services/jobSearch.service";
+import { recruiterTeamIds } from "../utils/companyScope";
 
 // Turns "Développeur Full Stack" into "developpeur-full-stack-a1b2c3" -
 // the random suffix keeps the (unique) Job.slug collision-free without
@@ -116,8 +117,16 @@ export const getRecruiterJobs = async (req: Request, res: Response, next: NextFu
       return next(new AppError("Recruiter profile not found", 404));
     }
 
+    /* The whole company's offers, not only this recruiter's.
+     *
+     * An invited colleague has their own RecruiterProfile, so filtering on
+     * their own id showed them an empty dashboard on an account full of live
+     * offers. The offers belong to the company; the id on the row records who
+     * published them. */
+    const teamIds = await recruiterTeamIds(req.user!.id);
+
     const jobs = await prisma.job.findMany({
-      where: { recruiterId: user.recruiterProfile.id },
+      where: { recruiterId: { in: teamIds } },
       include: {
         // The sector, so the CV directory can group candidates by the kind of
         // work they applied for rather than only by the individual offer.
@@ -271,8 +280,12 @@ export const createJob = async (req: Request, res: Response, next: NextFunction)
       isFeatured = false; // Free plan can't post featured jobs
     }
     if (isFeatured && plan === 'PREMIUM') {
+      // Counted across the company, not per recruiter: the five "À la une"
+      // placements are what the plan buys, and three colleagues sharing an
+      // account should not get fifteen between them.
+      const teamIds = await recruiterTeamIds(req.user.id);
       const featuredCount = await prisma.job.count({
-        where: { recruiterId: user.recruiterProfile.id, featured: true }
+        where: { recruiterId: { in: teamIds }, featured: true }
       });
       if (featuredCount >= 5) {
         isFeatured = false;
@@ -375,13 +388,14 @@ export const updateJob = async (req: Request, res: Response, next: NextFunction)
 
     if (!job) return next(new AppError("Job not found", 404));
 
-    // Check ownership
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.id },
-      include: { recruiterProfile: true },
-    });
+    /* Ownership is the company's, not the individual recruiter's.
+     *
+     * An offer published by a colleague is still this company's offer, so the
+     * check is membership of the team that owns it rather than equality with
+     * the caller's own profile id. */
+    const teamIds = await recruiterTeamIds(req.user!.id);
 
-    if (job.recruiterId !== user?.recruiterProfile?.id && req.user!.role !== 'ADMIN') {
+    if (!teamIds.includes(job.recruiterId) && req.user!.role !== 'ADMIN') {
       return next(new AppError("You stay in your lane! (Unauthorized)", 403));
     }
 
@@ -421,7 +435,7 @@ export const updateJob = async (req: Request, res: Response, next: NextFunction)
 
       if (nextFeatured && plan === "PREMIUM" && !job.featured) {
         const featuredCount = await prisma.job.count({
-          where: { recruiterId: job.recruiterId, featured: true },
+          where: { recruiterId: { in: teamIds }, featured: true },
         });
         if (featuredCount >= 5) {
           return next(
@@ -471,13 +485,10 @@ export const deleteJob = async (req: Request, res: Response, next: NextFunction)
 
     if (!job) return next(new AppError("Job not found", 404));
 
-    // Check ownership
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.id },
-      include: { recruiterProfile: true },
-    });
+    // The company's offer, so any member of the account may remove it.
+    const teamIds = await recruiterTeamIds(req.user!.id);
 
-    if (job.recruiterId !== user?.recruiterProfile?.id && req.user!.role !== 'ADMIN') {
+    if (!teamIds.includes(job.recruiterId) && req.user!.role !== 'ADMIN') {
       return next(new AppError("Unauthorized", 403));
     }
 

@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import { Prisma } from "@prisma/client";
+import { CompanyMemberRole, Prisma } from "@prisma/client";
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
 import { validateAvatarUpload } from "../middleware/mediaUpload.middleware";
@@ -12,6 +12,35 @@ import {
 } from "../utils/supabaseStorage";
 import { destroyCloudinaryAsset } from "../utils/cloudinary";
 import { getPostingQuota } from "../services/postingQuota.service";
+import {
+  acceptCompanyInvitation,
+  invitationUrl,
+  isInvitableRole,
+  issueCompanyInvitation,
+  lookupCompanyInvitation,
+  normaliseEmail,
+} from "../services/companyInvitation.service";
+import { deliverEmail, sendCompanyInvitationEmail } from "../utils/email";
+import { checkPassword } from "../utils/passwordPolicy";
+import { getRecruiterPlan } from "../middleware/tier.middleware";
+import { mapPlanToTier, signToken } from "./auth.controller";
+
+/**
+ * Who may change who is on the account.
+ *
+ * A recruiter working under the company is there to work on offers, not to
+ * decide who else gets the keys; an HR manager manages candidates, not
+ * colleagues. Owner and admin only.
+ */
+const CAN_MANAGE_TEAM: CompanyMemberRole[] = ["OWNER", "ADMIN"];
+
+/** Why a link did not work, in the words the recipient sees. */
+const INVITATION_REFUSALS: Record<string, string> = {
+  invalid: "Ce lien d'invitation n'est pas valide.",
+  expired: "Cette invitation a expiré. Demandez à votre collègue de la renvoyer.",
+  revoked: "Cette invitation a été annulée.",
+  accepted: "Cette invitation a déjà été utilisée. Connectez-vous avec votre mot de passe.",
+};
 
 /**
  * The recruiter's own company profile.
@@ -88,8 +117,9 @@ export const getMyCompany = async (req: Request, res: Response, next: NextFuncti
  * This returns the real CompanyMember rows, which for most companies is one
  * person: the owner.
  *
- * Read-only. Inviting a colleague is not built, and a list that cannot grow
- * is still better than a list of people who do not exist.
+ * Pending invitations come back alongside them, because an owner who has just
+ * invited somebody needs to see that it is waiting rather than wonder whether
+ * the click did anything.
  */
 export const getMyCompanyMembers = async (
   req: Request,
@@ -99,34 +129,71 @@ export const getMyCompanyMembers = async (
   try {
     const membership = await resolveMembership(req.user!.id);
 
-    const members = await prisma.companyMember.findMany({
-      where: { companyId: membership.companyId },
-      orderBy: { createdAt: "asc" },
-      select: {
-        id: true,
-        role: true,
-        createdAt: true,
-        recruiter: {
-          select: {
-            // Explicit: a member list has no business carrying password
-            // hashes or anything else off the user record.
-            user: {
-              select: {
-                id: true,
-                firstName: true,
-                lastName: true,
-                email: true,
-                status: true,
+    const [members, invitations] = await Promise.all([
+      prisma.companyMember.findMany({
+        where: { companyId: membership.companyId },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          role: true,
+          createdAt: true,
+          recruiter: {
+            select: {
+              // Explicit: a member list has no business carrying password
+              // hashes or anything else off the user record.
+              user: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  email: true,
+                  status: true,
+                },
               },
             },
           },
         },
-      },
-    });
+      }),
+
+      /* Still waiting. An expired invitation is left out rather than listed as
+       * pending: the link no longer works, so showing it would tell the owner
+       * somebody can still join when they cannot. */
+      prisma.companyInvitation.findMany({
+        where: {
+          companyId: membership.companyId,
+          acceptedAt: null,
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        orderBy: { createdAt: "desc" },
+        select: {
+          id: true,
+          email: true,
+          role: true,
+          createdAt: true,
+          expiresAt: true,
+          invitedBy: { select: { firstName: true, lastName: true } },
+        },
+      }),
+    ]);
 
     res.status(200).json({
       status: "success",
       data: {
+        // Who may invite or remove, so the panel can hide the buttons it would
+        // only be refused for. The server decides either way.
+        canManageTeam:
+          CAN_MANAGE_TEAM.includes(membership.role) || req.user!.role === "ADMIN",
+        invitations: invitations.map((i) => ({
+          id: i.id,
+          email: i.email,
+          role: i.role,
+          sentAt: i.createdAt,
+          expiresAt: i.expiresAt,
+          invitedByName:
+            [i.invitedBy?.firstName, i.invitedBy?.lastName].filter(Boolean).join(" ").trim() ||
+            null,
+        })),
         members: members.map((m) => ({
           id: m.id,
           role: m.role,
@@ -393,6 +460,307 @@ export const getMySubscription = async (req: Request, res: Response, next: NextF
             { total: 0, byStatus: {} as Record<string, number> }
           ),
           applications,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/* -------------------------------------------------------------------------- */
+/*                          Gestion d'équipe — invitations                     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Invites a colleague by email.
+ *
+ * Only an owner or an admin of the company may do it. A recruiter working
+ * under the account is there to work on offers, not to decide who else gets
+ * the keys to it.
+ *
+ * The invitation is written before the email goes out, so a link can never
+ * arrive pointing at a token that was never stored. Mail failure does not
+ * fail the request: the invitation exists, the owner can see it pending and
+ * send it again.
+ */
+export const inviteCompanyMember = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const membership = await resolveMembership(req.user!.id);
+
+    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user!.role !== "ADMIN") {
+      return next(
+        new AppError("Seul le propriétaire du compte peut inviter un collègue.", 403)
+      );
+    }
+
+    const email = normaliseEmail(req.body?.email);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return next(new AppError("Entrez une adresse e-mail valide.", 400));
+    }
+
+    // Defaults to RECRUITER: the narrowest of the three, so an invitation sent
+    // without naming a role cannot hand out more than was intended.
+    const role = isInvitableRole(req.body?.role) ? req.body.role : "RECRUITER";
+
+    const issued = await issueCompanyInvitation({
+      companyId: membership.companyId,
+      email,
+      role,
+      invitedById: req.user!.id,
+    });
+
+    // Compared rather than negated: the project compiles without
+    // strictNullChecks, where `!result.ok` does not narrow the union.
+    if (issued.ok === false) {
+      return next(
+        new AppError(
+          issued.reason === "already-member"
+            ? "Cette personne fait déjà partie de votre équipe."
+            : "Cette adresse est déjà rattachée à un autre compte entreprise.",
+          400,
+          issued.reason === "already-member" ? "ALREADY_MEMBER" : "ALREADY_ELSEWHERE"
+        )
+      );
+    }
+
+    const account = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+
+    const inviter = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { firstName: true, lastName: true },
+    });
+
+    /* Awaited through deliverEmail rather than fired off: on Vercel the
+     * function is frozen as soon as the response is written, so an unawaited
+     * send never completes. The wait is bounded and failures are swallowed. */
+    await deliverEmail("Company invitation", () =>
+      sendCompanyInvitationEmail(email, {
+        companyName: membership.company.name,
+        inviterName: [inviter?.firstName, inviter?.lastName].filter(Boolean).join(" "),
+        role,
+        acceptUrl: invitationUrl(issued.token),
+        hasAccount: !!account,
+      })
+    );
+
+    res.status(201).json({
+      status: "success",
+      data: { invitation: { id: issued.invitationId, email, role } },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Cancels an invitation that has not been accepted.
+ *
+ * Revoked rather than deleted: the row is the record that the address was
+ * invited at all, and an owner who mistypes an address should be able to see
+ * what they sent and to whom.
+ */
+export const revokeCompanyInvitation = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const membership = await resolveMembership(req.user!.id);
+
+    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user!.role !== "ADMIN") {
+      return next(
+        new AppError("Seul le propriétaire du compte peut annuler une invitation.", 403)
+      );
+    }
+
+    // Scoped to this company, so an id guessed from another account's
+    // invitation cannot be cancelled from here.
+    const result = await prisma.companyInvitation.updateMany({
+      where: {
+        id: req.params.id,
+        companyId: membership.companyId,
+        acceptedAt: null,
+        revokedAt: null,
+      },
+      data: { revokedAt: new Date() },
+    });
+
+    if (result.count === 0) {
+      return next(new AppError("Cette invitation n'est plus en attente.", 404));
+    }
+
+    res.status(200).json({ status: "success", data: null });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Removes a colleague from the company account.
+ *
+ * Only the membership goes: the person keeps their login and their name stays
+ * on everything they did, because an offer they published and the candidates
+ * who applied to it belong to the company's record, not to their session.
+ *
+ * The owner cannot be removed — a company with no owner has nobody who can
+ * edit it or invite anybody back — and nobody can remove themselves, which
+ * would lock the account behind an account that no longer reaches it.
+ */
+export const removeCompanyMember = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const membership = await resolveMembership(req.user!.id);
+
+    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user!.role !== "ADMIN") {
+      return next(
+        new AppError("Seul le propriétaire du compte peut retirer un membre.", 403)
+      );
+    }
+
+    const target = await prisma.companyMember.findFirst({
+      where: { id: req.params.id, companyId: membership.companyId },
+      select: { id: true, role: true, recruiterId: true },
+    });
+
+    if (!target) return next(new AppError("Ce membre est introuvable.", 404));
+    if (target.role === "OWNER") {
+      return next(
+        new AppError("Le propriétaire du compte ne peut pas être retiré.", 400)
+      );
+    }
+    if (target.recruiterId === membership.recruiterId) {
+      return next(new AppError("Vous ne pouvez pas vous retirer vous-même.", 400));
+    }
+
+    await prisma.companyMember.delete({ where: { id: target.id } });
+
+    res.status(200).json({ status: "success", data: null });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/* -------------------------------------------------------------------------- */
+/*            The invited colleague's side — no session yet, by definition     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * What the invitation link shows before anything is committed.
+ *
+ * Public: whoever opens the link has no account yet in the normal case, so
+ * there is nothing to authenticate. The token is the credential, and it only
+ * reveals the company's name, the role and the address it was sent to.
+ */
+export const getCompanyInvitation = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const result = await lookupCompanyInvitation(req.params.token);
+
+    if (result.ok === false) {
+      return next(
+        new AppError(INVITATION_REFUSALS[result.reason], 400, result.reason.toUpperCase())
+      );
+    }
+
+    res.status(200).json({ status: "success", data: { invitation: result.preview } });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Accepts the invitation: sets the password and joins the company.
+ *
+ * Answers with a session, so the colleague lands straight in the dashboard
+ * rather than being handed back to a login form immediately after choosing the
+ * password they just typed.
+ */
+export const acceptCompanyInvitationHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const token = req.params.token;
+
+    // What the link asks for depends on whether the address already has an
+    // account, so the shape of the request is checked against the invitation
+    // rather than against the body alone.
+    const preview = await lookupCompanyInvitation(token);
+    if (preview.ok === false) {
+      return next(
+        new AppError(INVITATION_REFUSALS[preview.reason], 400, preview.reason.toUpperCase())
+      );
+    }
+
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+
+    if (!preview.preview.hasAccount) {
+      const check = checkPassword(password);
+      if (!check.ok) return next(new AppError(check.message!, 400));
+
+      if (!String(req.body?.firstName ?? "").trim()) {
+        return next(new AppError("Votre prénom est requis.", 400));
+      }
+    }
+
+    const accepted = await acceptCompanyInvitation({
+      token,
+      firstName: req.body?.firstName,
+      lastName: req.body?.lastName,
+      password,
+    });
+
+    if (accepted.ok === false) {
+      return next(
+        new AppError(
+          accepted.reason === "not-a-recruiter"
+            ? "Cette adresse est déjà utilisée par un compte candidat. Invitez une autre adresse."
+            : accepted.reason === "already-elsewhere"
+              ? "Cette adresse est déjà rattachée à un autre compte entreprise."
+              : INVITATION_REFUSALS[accepted.reason],
+          400,
+          accepted.reason.toUpperCase()
+        )
+      );
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: accepted.userId },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        firstName: true,
+        lastName: true,
+        emailVerified: true,
+      },
+    });
+
+    // Same shape as register and login, so the client stores one kind of
+    // session whichever door the recruiter came through.
+    res.status(200).json({
+      status: "success",
+      token: signToken(accepted.userId, "RECRUITER"),
+      data: {
+        companyName: accepted.companyName,
+        user: {
+          ...user,
+          recruiterTier: mapPlanToTier(await getRecruiterPlan(accepted.userId)),
         },
       },
     });

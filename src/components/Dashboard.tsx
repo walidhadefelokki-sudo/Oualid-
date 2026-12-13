@@ -106,6 +106,7 @@ import { jsPDF } from "jspdf";
 import { useRef } from "react";
 import { getNotifications, markNotificationRead, markAllNotificationsRead } from '../services/notifications';
 import candidateProfileService from '../services/candidateProfile.service';
+import CompleteProfilePrompt, { type ProfileGapFields } from './CompleteProfilePrompt';
 import {
   WILAYAS, COMPANY_SECTORS, COMPANY_SIZES,
   ANNONCE_PACKS, packUnitPrice, packSavingPercent, type AnnoncePack,
@@ -2874,6 +2875,39 @@ export default function Dashboard({
     }
   };
 
+  /* The profile details still missing after an application, if any. Null
+   * means nothing to ask for — see CompleteProfilePrompt. */
+  const [profileGap, setProfileGap] = useState<{
+    jobTitle: string | null;
+    initial: ProfileGapFields;
+  } | null>(null);
+
+  /**
+   * Which of the deferred fields the candidate has not given yet.
+   *
+   * Returns null when there is nothing to ask — all three are present, or the
+   * profile could not be read, and a prompt we are not sure about is worse
+   * than none.
+   */
+  const missingProfileFields = async () => {
+    try {
+      const me = await candidateProfileService.getMyProfile();
+      const profile = me?.candidateProfile ?? {};
+      const initial: ProfileGapFields = {
+        // A marketplace signup has no phone on file: /freelance asks for a
+        // name and an email, and proves the number through its verified badge.
+        // Somebody who then applies to a job needs one, so it is asked here.
+        phone: profile.phone ?? '',
+        wilaya: profile.wilaya ?? '',
+        city: profile.city ?? '',
+        currentJobTitle: profile.currentJobTitle ?? '',
+      };
+      return Object.values(initial).some((v) => !String(v).trim()) ? initial : null;
+    } catch {
+      return null;
+    }
+  };
+
   const handleApplyToJob = async (jobId: string) => {
     if (!user) {
       alert(language === 'ar' ? 'يرجى تسجيل الدخول للتقديم.' : 'Veuillez vous connecter pour postuler.');
@@ -2881,8 +2915,26 @@ export default function Dashboard({
     }
 
     try {
+      const appliedTo = postedJobs.find((j) => j.id === jobId)?.title ?? selectedJob?.title ?? null;
       await applicationService.applyToJob(jobId);
-      alert(language === 'ar' ? 'تم إرسال طلبك بنجاح!' : 'Votre candidature a été envoyée avec succès !');
+
+      /* The rest of the profile, now that the application has gone.
+       *
+       * Wilaya, city and job title are no longer asked for at registration —
+       * five fields between an advert and an account is where that traffic
+       * was lost — so they are collected here, at the moment the candidate is
+       * most willing to answer. Same prompt as the landing page uses, because
+       * an application sent from either place leaves the same gap.
+       *
+       * The prompt carries its own confirmation, so the alert is only for the
+       * case where there is nothing left to ask.
+       */
+      const missing = await missingProfileFields();
+      if (missing) {
+        setProfileGap({ jobTitle: appliedTo, initial: missing });
+      } else {
+        alert(language === 'ar' ? 'تم إرسال طلبك بنجاح!' : 'Votre candidature a été envoyée avec succès !');
+      }
     } catch (error: any) {
       console.error('Error applying to job:', error);
       const message = error?.response?.data?.message || error.message;
@@ -9266,6 +9318,30 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
           </div>
         )}
       </AnimatePresence>
+
+      {/* What the candidate still owes their profile, asked once their
+          application has gone rather than before they had an account. */}
+      {profileGap && (
+        <CompleteProfilePrompt
+          language={language}
+          jobTitle={profileGap.jobTitle}
+          initial={profileGap.initial}
+          onDone={(saved, values) => {
+            setProfileGap(null);
+            // Folded into the profile page's own state, so it shows what was
+            // just saved rather than the empty fields it loaded with.
+            if (saved && values) {
+              setProfileData((prev) => ({
+                ...prev,
+                phone: values.phone || prev.phone,
+                wilaya: normaliseWilaya(values.wilaya) || prev.wilaya,
+                location: values.city || prev.location,
+                jobTitle: values.currentJobTitle || prev.jobTitle,
+              }));
+            }
+          }}
+        />
+      )}
 
       {/* Apply Confirmation Modal */}
       <AnimatePresence>

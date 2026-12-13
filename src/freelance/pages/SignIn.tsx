@@ -131,9 +131,13 @@ const SignIn: React.FC<{ mode?: "signin" | "signup" }> = ({ mode = "signin" }) =
         <form onSubmit={submit} className="mt-7 space-y-4">
           {isSignUp && (
             <div className="grid grid-cols-2 gap-3">
+              {/* Required: the account is addressed by name everywhere on the
+                  marketplace — in a proposal, in a conversation, on an order —
+                  and an email address in those places reads as a bug. */}
               <label className="block">
                 <span className={label}>Prénom</span>
                 <input
+                  required
                   value={form.firstName}
                   onChange={(e) => setForm({ ...form, firstName: e.target.value })}
                   className={field}

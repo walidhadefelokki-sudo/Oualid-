@@ -522,8 +522,8 @@ var detailBlock = (rows) => `
 var iconList = (items) => `
   <table role="presentation" cellpadding="0" cellspacing="0" style="margin:18px 0;">
     ${items.map(
-  ([icon, text]) => `<tr><td style="padding:5px 0;color:${BRAND.ink};font-size:15px;line-height:1.6;">
-          <span style="display:inline-block;width:24px;">${icon}</span>${text}</td></tr>`
+  ([icon, text2]) => `<tr><td style="padding:5px 0;color:${BRAND.ink};font-size:15px;line-height:1.6;">
+          <span style="display:inline-block;width:24px;">${icon}</span>${text2}</td></tr>`
 ).join("")}
   </table>`;
 var BRAND = {
@@ -589,7 +589,7 @@ var secondaryButton = (href, label) => `
   </tr>
 </table>`;
 var escapeForEmail = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-var paragraph = (text) => `<p style="margin:0 0 14px;color:${BRAND.ink};font-size:15px;line-height:1.65;">${text}</p>`;
+var paragraph = (text2) => `<p style="margin:0 0 14px;color:${BRAND.ink};font-size:15px;line-height:1.65;">${text2}</p>`;
 var sendEmail = async (to, subject, html, options = {}) => {
   const requested = options.from ?? FROM_ADDRESS;
   const from = `"${FROM_NAME}" <${requested}>`;
@@ -709,7 +709,7 @@ var sendCandidateWelcomeEmail = async (email, firstName, verifyUrl) => {
     ${secondaryButton(`${APP_URL}/dashboard?tab=cv-maker`, "Cr&eacute;er mon CV avec CV Maker")}
 
     ${paragraph(`&Agrave; bient&ocirc;t sur Dar L'Emploi,`)}`;
-  const text = [
+  const text2 = [
     `Bonjour ${greeting},`,
     "",
     "Bienvenue sur Dar L'Emploi !",
@@ -733,7 +733,7 @@ var sendCandidateWelcomeEmail = async (email, firstName, verifyUrl) => {
     email,
     "Bienvenue sur Dar L'Emploi \u2014 Votre recherche commence maintenant \u{1F680}",
     layout("Bienvenue sur Dar L'Emploi", body),
-    { from: FROM_REGISTER, text }
+    { from: FROM_REGISTER, text: text2 }
   );
 };
 var sendRecruiterWelcomeEmail = async (email, companyName, verifyUrl) => {
@@ -760,7 +760,7 @@ var sendRecruiterWelcomeEmail = async (email, companyName, verifyUrl) => {
   )}
 
     ${paragraph(`Merci de votre confiance.`)}`;
-  const text = [
+  const text2 = [
     `Bonjour ${greeting},`,
     "",
     "Bienvenue sur Dar L'Emploi !",
@@ -783,7 +783,7 @@ var sendRecruiterWelcomeEmail = async (email, companyName, verifyUrl) => {
     email,
     "Bienvenue sur Dar L'Emploi \u2014 Votre premi\xE8re offre est gratuite \u{1F389}",
     layout("Bienvenue sur Dar L'Emploi", body),
-    { from: FROM_REGISTER, text }
+    { from: FROM_REGISTER, text: text2 }
   );
 };
 var signature = () => `
@@ -810,7 +810,7 @@ var sendAdminBroadcastEmail = async (to, content, options = {}) => {
      ${hasButton ? button(content.buttonUrl.trim(), escapeForEmail(content.buttonLabel.trim())) : ""}
      ${signature()}`
   );
-  const text = [
+  const text2 = [
     content.body.trim(),
     "",
     ...hasButton ? [`${content.buttonLabel.trim()} : ${content.buttonUrl.trim()}`, ""] : [],
@@ -820,7 +820,7 @@ var sendAdminBroadcastEmail = async (to, content, options = {}) => {
   return sendEmail(to, content.subject, html, {
     from: FROM_INFO,
     replyTo: "info@darlemploi.dz",
-    text,
+    text: text2,
     ...options.bcc?.length ? { bcc: options.bcc } : {}
   });
 };
@@ -837,7 +837,7 @@ var sendVerifyEmail = async (email, firstName, verifyUrl) => {
     ${paragraph(
     `Si vous n'avez pas cr&eacute;&eacute; de compte sur Dar L'Emploi, ignorez simplement ce message.`
   )}`;
-  const text = [
+  const text2 = [
     `Bonjour ${greeting},`,
     "",
     "Confirmez votre adresse e-mail pour activer votre compte Dar L'Emploi.",
@@ -850,7 +850,7 @@ var sendVerifyEmail = async (email, firstName, verifyUrl) => {
     email,
     "Confirmez votre adresse e-mail \u2014 Dar L'Emploi",
     layout("Confirmez votre adresse", body),
-    { from: FROM_REGISTER, text }
+    { from: FROM_REGISTER, text: text2 }
   );
 };
 var MEMBER_ROLE_LABEL = {
@@ -880,7 +880,7 @@ var sendCompanyInvitationEmail = async (email, details) => {
     ${paragraph(
     `Ce lien est valable 7&nbsp;jours et ne fonctionne qu'une fois. Si vous ne connaissez pas ${company}, ignorez simplement ce message : aucun compte ne sera cr&eacute;&eacute;.`
   )}`;
-  const text = [
+  const text2 = [
     "Bonjour,",
     "",
     inviter ? `${details.inviterName} vous invite \xE0 rejoindre le compte entreprise ${details.companyName} sur Dar L'Emploi, en tant que ${details.role}.` : `Vous \xEAtes invit\xE9(e) \xE0 rejoindre le compte entreprise ${details.companyName} sur Dar L'Emploi, en tant que ${details.role}.`,
@@ -895,7 +895,7 @@ var sendCompanyInvitationEmail = async (email, details) => {
     email,
     `Invitation \xE0 rejoindre ${details.companyName} \u2014 Dar L'Emploi`,
     layout(`Rejoignez ${company} sur Dar L'Emploi`, body),
-    { from: FROM_REGISTER, text }
+    { from: FROM_REGISTER, text: text2 }
   );
 };
 var sendApplicationSentEmail = async (email, details) => {
@@ -922,7 +922,7 @@ var sendApplicationSentEmail = async (email, details) => {
     ${paragraph(
     `<em>Une candidature aujourd'hui peut devenir une opportunit&eacute; demain.</em><br>Bonne chance&nbsp;! &#127808;`
   )}`;
-  const text = [
+  const text2 = [
     `Bonjour ${greeting},`,
     "",
     `Votre candidature pour le poste de \xAB ${details.jobTitle} \xBB aupr\xE8s de ${details.company} a bien \xE9t\xE9 envoy\xE9e.`,
@@ -943,7 +943,7 @@ var sendApplicationSentEmail = async (email, details) => {
     email,
     `Candidature envoy\xE9e avec succ\xE8s \u2014 ${details.jobTitle} \u2705`,
     layout("Candidature envoy&eacute;e", body),
-    { from: FROM_INFO, text }
+    { from: FROM_INFO, text: text2 }
   );
 };
 var COVER_LETTER_PREVIEW = 400;
@@ -985,7 +985,7 @@ var sendNewApplicationEmail = async (email, details) => {
     ${paragraph(
     `<em>Les candidats qui re&ccedil;oivent une r&eacute;ponse rapide sont ceux qui restent disponibles.</em>`
   )}`;
-  const text = [
+  const text2 = [
     `Bonjour ${details.recruiterFirstName?.trim() || "bonjour"},`,
     "",
     `${details.candidateName} vient de postuler \xE0 votre offre \xAB ${details.jobTitle} \xBB.`,
@@ -1008,7 +1008,7 @@ var sendNewApplicationEmail = async (email, details) => {
     email,
     `Nouvelle candidature \u2014 ${details.jobTitle} \u{1F4E9}`,
     layout("Nouvelle candidature", body),
-    { from: FROM_INFO, text }
+    { from: FROM_INFO, text: text2 }
   );
 };
 var sendJobPublishedEmail = async (email, details) => {
@@ -1036,7 +1036,7 @@ var sendJobPublishedEmail = async (email, details) => {
     ${paragraph(
     `Dar L'Emploi vous accompagne pour trouver le bon profil, simplement et rapidement.<br>Merci de votre confiance.`
   )}`;
-  const text = [
+  const text2 = [
     `Bonjour ${greeting},`,
     "",
     `Votre offre \xAB ${details.jobTitle} \xBB a \xE9t\xE9 publi\xE9e avec succ\xE8s sur Dar L'Emploi.`,
@@ -1056,7 +1056,7 @@ var sendJobPublishedEmail = async (email, details) => {
     email,
     "Votre offre d'emploi est publi\xE9e avec succ\xE8s \u2705",
     layout("Offre publi&eacute;e", body),
-    { from: FROM_INFO, text }
+    { from: FROM_INFO, text: text2 }
   );
 };
 var sendJobMatchEmail = async (email, jobTitle, company, jobId) => {
@@ -1068,7 +1068,7 @@ var sendJobMatchEmail = async (email, jobTitle, company, jobId) => {
   )}
 
     ${button(`${APP_URL}/jobs/${jobId}`, `Voir l'offre`)}`;
-  const text = [
+  const text2 = [
     "Une nouvelle offre correspond \xE0 votre profil :",
     "",
     `Poste : ${jobTitle}`,
@@ -1080,7 +1080,7 @@ var sendJobMatchEmail = async (email, jobTitle, company, jobId) => {
     email,
     `Nouvelle offre : ${jobTitle} chez ${company}`,
     layout("Une offre pour vous", body),
-    { from: FROM_INFO, text }
+    { from: FROM_INFO, text: text2 }
   );
 };
 var CORPORATE_INBOX = process.env.CORPORATE_CONTACT_EMAIL?.trim() || "walidelhadefelokki@darlemploi.dz";
@@ -1102,7 +1102,7 @@ var sendCorporateEnquiryEmail = async (enquiry) => {
     ${paragraph(
     `<span style="color:${BRAND.muted};font-size:13px;">R&eacute;pondez directement &agrave; cet email pour joindre l'entreprise.</span>`
   )}`;
-  const text = [
+  const text2 = [
     "Nouvelle demande Corporate",
     "",
     `Entreprise : ${enquiry.companyName}`,
@@ -1119,7 +1119,7 @@ ${enquiry.message}` : ""
     CORPORATE_INBOX,
     `Demande Corporate \u2014 ${enquiry.companyName}`,
     layout("Nouvelle demande Corporate", body),
-    { from: FROM_INFO, replyTo: enquiry.email, text }
+    { from: FROM_INFO, replyTo: enquiry.email, text: text2 }
   );
 };
 var sendCorporateEnquiryAck = async (enquiry) => {
@@ -1141,7 +1141,7 @@ var sendCorporateEnquiryAck = async (enquiry) => {
   ])}
 
     ${paragraph(`&Agrave; tr&egrave;s bient&ocirc;t,<br>L'&eacute;quipe Dar L'Emploi`)}`;
-  const text = [
+  const text2 = [
     `Bonjour ${enquiry.contactName},`,
     "",
     "Merci pour votre int\xE9r\xEAt pour le plan Corporate de Dar L'Emploi.",
@@ -1156,7 +1156,7 @@ var sendCorporateEnquiryAck = async (enquiry) => {
     enquiry.email,
     "Votre demande Corporate \u2014 Dar L'Emploi",
     layout("Demande bien re&ccedil;ue", body),
-    { from: FROM_INFO, text }
+    { from: FROM_INFO, text: text2 }
   );
 };
 var deliverEmail = async (label, send3, timeoutMs = 8e3) => {
@@ -1805,6 +1805,10 @@ var validateMessageAttachments = (files) => {
 };
 
 // server/controllers/auth.controller.ts
+var text = (value) => {
+  const v = typeof value === "string" ? value.trim() : "";
+  return v.length ? v : null;
+};
 var signToken = (id, role) => {
   return jwt.sign({ id, role }, getJwtSecret(), {
     expiresIn: "30d"
@@ -1873,13 +1877,10 @@ var register = async (req, res, next) => {
       }
       return next(new AppError("Email already in use", 400));
     }
-    if (role === "CANDIDATE") {
+    if (role === "CANDIDATE" && signupSource === "JOBS") {
       const missing = [
         ["firstName", firstName],
-        ["phone", phone2],
-        ["wilaya", wilaya],
-        ["city", city],
-        ["currentJobTitle", currentJobTitle]
+        ["phone", phone2]
       ].filter(([, value]) => !String(value ?? "").trim()).map(([field]) => field);
       if (missing.length) {
         return next(
@@ -1900,15 +1901,21 @@ var register = async (req, res, next) => {
         firstName,
         lastName,
         signupSource,
-        // Written with the profile rather than created empty: the fields
-        // were just required above, so leaving them for a later edit would
-        // have asked for them and then thrown them away.
+        /* Written with the profile rather than created empty: phone was just
+         * required above, so leaving it for a later edit would have asked for
+         * it and then thrown it away.
+         *
+         * The other three are no longer required here but are still stored
+         * when a caller sends them — the profile page and the freelance
+         * signup both post the full set, and there is no reason to make them
+         * save twice. An omitted field stays null rather than becoming the
+         * string "undefined", which is what String(undefined) would give. */
         candidateProfile: role === "CANDIDATE" ? {
           create: {
-            phone: String(phone2).trim(),
-            wilaya: String(wilaya).trim(),
-            city: String(city).trim(),
-            currentJobTitle: String(currentJobTitle).trim()
+            phone: text(phone2),
+            wilaya: text(wilaya),
+            city: text(city),
+            currentJobTitle: text(currentJobTitle)
           }
         } : void 0,
         recruiterProfile: role === "RECRUITER" ? { create: {} } : void 0
@@ -7528,18 +7535,18 @@ var threadFor = async (conversationId, userId, options = {}) => {
 };
 var send = async (conversationId, userId, body, fileIds = []) => {
   await participantIn(conversationId, userId);
-  const text = (body ?? "").trim();
-  if (!text && !fileIds.length) throw new MessagingError("Message vide.", 400);
-  if (text.length > MAX_BODY) {
+  const text2 = (body ?? "").trim();
+  if (!text2 && !fileIds.length) throw new MessagingError("Message vide.", 400);
+  if (text2.length > MAX_BODY) {
     throw new MessagingError(`Message trop long (maximum ${MAX_BODY} caract\xE8res).`, 400);
   }
-  const flags = text ? contactFlags(text) : [];
+  const flags = text2 ? contactFlags(text2) : [];
   const [message] = await prisma_default.$transaction([
     prisma_default.message.create({
       data: {
         conversationId,
         senderId: userId,
-        body: text || null,
+        body: text2 || null,
         flagged: flags.length > 0,
         flagReason: flags.length ? flags.join(", ") : null,
         attachments: fileIds.length ? { create: fileIds.map((fileId) => ({ fileId })) } : void 0
@@ -9586,8 +9593,8 @@ var CVExtractionService = class {
   async extractPdf(buffer) {
     try {
       const pdf = await getDocumentProxy(new Uint8Array(buffer));
-      const { text } = await extractText(pdf, { mergePages: true });
-      return this.cleanText(Array.isArray(text) ? text.join("\n") : text);
+      const { text: text2 } = await extractText(pdf, { mergePages: true });
+      return this.cleanText(Array.isArray(text2) ? text2.join("\n") : text2);
     } catch (err) {
       console.error("PDF extraction failed:", err);
       throw new AppError(
@@ -9600,8 +9607,8 @@ var CVExtractionService = class {
     const result = await mammoth.extractRawText({ buffer });
     return this.cleanText(result.value);
   }
-  cleanText(text) {
-    return text.replace(/\r/g, "").replace(/\n{2,}/g, "\n").replace(/[ \t]{2,}/g, " ").trim();
+  cleanText(text2) {
+    return text2.replace(/\r/g, "").replace(/\n{2,}/g, "\n").replace(/[ \t]{2,}/g, " ").trim();
   }
 };
 var cvExtraction_service_default = new CVExtractionService();
@@ -10187,8 +10194,8 @@ var matchingCandidates = async (p, skip, take) => {
   }
   if (p.availableNow === true) where.push(Prisma7.sql`cp."availableImmediately" = true`);
   if (p.q?.trim()) {
-    const text = searchSql(p.q);
-    if (text) where.push(text);
+    const text2 = searchSql(p.q);
+    if (text2) where.push(text2);
   }
   if (typeof p.minScore === "number" && Number.isFinite(p.minScore)) {
     having.push(Prisma7.sql`coalesce(max(a."aiScore"), 0) >= ${p.minScore}`);
@@ -10726,7 +10733,7 @@ var sendContactMessage = async (req, res) => {
         </p>
       </div>
     `;
-    const text = [
+    const text2 = [
       "Nouveau message depuis le formulaire de contact",
       "",
       `De : ${email}`,
@@ -10736,7 +10743,7 @@ var sendContactMessage = async (req, res) => {
     ].join("\n");
     const sent = await sendEmail(contactInbox, `Contact : ${subject}`, html, {
       replyTo: email.trim(),
-      text
+      text: text2
     });
     if (!sent) {
       return res.status(502).json({
@@ -10848,7 +10855,7 @@ var sendSupportMessage = async (req, res) => {
         </p>
       </div>
     `;
-    const text = [
+    const text2 = [
       "Demande de support",
       "",
       `Sujet : ${subject}`,
@@ -10861,7 +10868,7 @@ var sendSupportMessage = async (req, res) => {
     ].join("\n");
     const sent = await sendEmail(supportInbox, `Support : ${subject}`, html, {
       replyTo: email.trim(),
-      text
+      text: text2
     });
     if (!sent) {
       return res.status(502).json({
@@ -11225,15 +11232,15 @@ var PHONE_PATTERNS = [
 ];
 var EMAIL_PATTERN2 = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/;
 var tidyPhone = (raw) => raw.replace(/[\s.-]/g, "");
-var findPhone = (text) => {
+var findPhone = (text2) => {
   for (const pattern of PHONE_PATTERNS) {
-    const m = text.match(pattern);
+    const m = text2.match(pattern);
     if (m) return tidyPhone(m[0]);
   }
   return null;
 };
-var findEmail = (text) => {
-  const m = text.match(EMAIL_PATTERN2);
+var findEmail = (text2) => {
+  const m = text2.match(EMAIL_PATTERN2);
   return m ? m[0].toLowerCase() : null;
 };
 var fromCvBuilder = (data) => {
@@ -11256,16 +11263,16 @@ var fromCvBuilder = (data) => {
   return hasAnything ? derived : null;
 };
 var fromUploadedCv = async (asset) => {
-  let text;
+  let text2;
   try {
-    text = await cvExtraction_service_default.extractTextFromAsset(asset);
+    text2 = await cvExtraction_service_default.extractTextFromAsset(asset);
   } catch {
     return null;
   }
-  if (!text?.trim()) return null;
-  const phone2 = findPhone(text);
-  const email = findEmail(text);
-  const firstLine = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 2 && l.length < 60 && !/\d/.test(l) && !l.includes("@"));
+  if (!text2?.trim()) return null;
+  const phone2 = findPhone(text2);
+  const email = findEmail(text2);
+  const firstLine = text2.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 2 && l.length < 60 && !/\d/.test(l) && !l.includes("@"));
   if (!phone2 && !email && !firstLine) return null;
   return {
     source: "uploaded-cv",
@@ -13145,16 +13152,16 @@ var cvHighlights = (data) => {
   const first = (key) => Array.isArray(d[key]) ? d[key][0] : null;
   const experience = first("experiences");
   const education = first("education");
-  const text = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
+  const text2 = (v) => typeof v === "string" && v.trim() ? v.trim() : null;
   const join = (parts) => {
     const kept = parts.filter(Boolean);
     return kept.length ? kept.join(" \xB7 ") : null;
   };
   return {
-    lastRole: experience ? join([text(experience.title) ?? text(experience.position), text(experience.company)]) : null,
-    education: education ? join([text(education.degree) ?? text(education.title), text(education.school)]) : null,
+    lastRole: experience ? join([text2(experience.title) ?? text2(experience.position), text2(experience.company)]) : null,
+    education: education ? join([text2(education.degree) ?? text2(education.title), text2(education.school)]) : null,
     languages: Array.isArray(d.languages) ? d.languages.map(
-      (l) => typeof l === "string" ? l : text(l?.name)
+      (l) => typeof l === "string" ? l : text2(l?.name)
     ).filter((l) => Boolean(l)).slice(0, 6) : []
   };
 };
@@ -14361,23 +14368,23 @@ var updateMyCompany = async (req, res, next) => {
     }
     const body = req.body;
     const data = {};
-    const text = (value) => {
+    const text2 = (value) => {
       const v = typeof value === "string" ? value.trim() : "";
       return v.length ? v : null;
     };
     if (body.name !== void 0) {
-      const name2 = text(body.name);
+      const name2 = text2(body.name);
       if (!name2) return next(new AppError("The company name is required.", 400));
       data.name = name2;
     }
-    if (body.description !== void 0) data.description = text(body.description);
-    if (body.industry !== void 0) data.industry = text(body.industry);
-    if (body.size !== void 0) data.size = text(body.size);
-    if (body.country !== void 0) data.country = text(body.country);
-    if (body.city !== void 0) data.city = text(body.city);
-    if (body.address !== void 0) data.address = text(body.address);
+    if (body.description !== void 0) data.description = text2(body.description);
+    if (body.industry !== void 0) data.industry = text2(body.industry);
+    if (body.size !== void 0) data.size = text2(body.size);
+    if (body.country !== void 0) data.country = text2(body.country);
+    if (body.city !== void 0) data.city = text2(body.city);
+    if (body.address !== void 0) data.address = text2(body.address);
     if (body.website !== void 0) {
-      const website = text(body.website);
+      const website = text2(body.website);
       if (website && !/^https?:\/\/\S+\.\S+/.test(website)) {
         return next(new AppError("The website must be a full URL, starting with http:// or https://", 400));
       }

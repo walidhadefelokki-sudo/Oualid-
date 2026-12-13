@@ -26,6 +26,18 @@ import {
   uploadObject,
 } from "../utils/supabaseStorage";
 
+/**
+ * An optional text field, as it should be stored.
+ *
+ * Returns null for anything blank or absent, rather than the string
+ * "undefined" that String(undefined) produces — which is what a column holding
+ * a city would otherwise end up containing.
+ */
+const text = (value: unknown): string | null => {
+  const v = typeof value === "string" ? value.trim() : "";
+  return v.length ? v : null;
+};
+
 // Exported so every place that starts a session — register, login, Google,
 // and accepting a team invitation — issues the same token with the same
 // lifetime, rather than each growing its own copy of the rule.
@@ -136,26 +148,48 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
       return next(new AppError("Email already in use", 400));
     }
 
-    /* A candidate's profile is filled in at registration, not left for later.
+    /* What a candidate must give before an account exists at all.
      *
-     * These are the fields the profile form already edits, minus the three
-     * the brief exempts: the bio, the identity photo and the oral
-     * presentation. A recruiter needs a name, a way to call, where the
-     * person is and what they do; without them an application arrives as an
-     * email address and a CV nobody can place.
+     * The brief asked for the whole profile at registration — name, phone,
+     * wilaya, city, job title — so that an application never arrives as an
+     * email address and a CV nobody can place. That requirement has not gone
+     * away; it has moved. Most candidates now arrive from an advert that links
+     * straight to one offer, and five fields between the click and the account
+     * is where that traffic is lost, so the rest is asked for immediately
+     * after their first application instead — when they have already decided
+     * they want the job, rather than before they know they can have it.
+     *
+     * These two stay here. A name is what the account is; a phone number is
+     * the one thing a recruiter cannot work around, and the only channel left
+     * when an email address turns out to be wrong — deferring it would let an
+     * application land with no way to reach the person at all. Both are a
+     * single field each.
+     *
+     * wilaya, city and currentJobTitle are collected by
+     * CompleteProfilePrompt once an application has gone in. They describe
+     * the candidate rather than identify them: they drive filtering and
+     * matching, and the CV usually carries the job title anyway.
+     *
+     * Only for a signup on the recruitment side. The rule was written for job
+     * applicants — a recruiter reading an application needs a way to call —
+     * and the freelance marketplace is a different context: its signup form
+     * asks for a name and an email, and a phone number is proved there through
+     * the "Téléphone vérifié" badge rather than typed at the door. Applying it
+     * to both refused every marketplace registration from the day it shipped,
+     * because /freelance posts neither field.
+     *
+     * Somebody who signs up on the marketplace and later applies to a job is
+     * asked by CompleteProfilePrompt, like everybody else.
      *
      * New accounts only, by construction — this runs at sign-up, so no
      * existing candidate is asked to fill anything in to carry on using an
      * account they already have.
      */
-    if (role === "CANDIDATE") {
+    if (role === "CANDIDATE" && signupSource === "JOBS") {
       const missing = (
         [
           ["firstName", firstName],
           ["phone", phone],
-          ["wilaya", wilaya],
-          ["city", city],
-          ["currentJobTitle", currentJobTitle],
         ] as const
       )
         .filter(([, value]) => !String(value ?? "").trim())
@@ -182,17 +216,23 @@ export const register = async (req: Request, res: Response, next: NextFunction) 
         firstName,
         lastName,
         signupSource,
-        // Written with the profile rather than created empty: the fields
-        // were just required above, so leaving them for a later edit would
-        // have asked for them and then thrown them away.
+        /* Written with the profile rather than created empty: phone was just
+         * required above, so leaving it for a later edit would have asked for
+         * it and then thrown it away.
+         *
+         * The other three are no longer required here but are still stored
+         * when a caller sends them — the profile page and the freelance
+         * signup both post the full set, and there is no reason to make them
+         * save twice. An omitted field stays null rather than becoming the
+         * string "undefined", which is what String(undefined) would give. */
         candidateProfile:
           role === "CANDIDATE"
             ? {
                 create: {
-                  phone: String(phone).trim(),
-                  wilaya: String(wilaya).trim(),
-                  city: String(city).trim(),
-                  currentJobTitle: String(currentJobTitle).trim(),
+                  phone: text(phone),
+                  wilaya: text(wilaya),
+                  city: text(city),
+                  currentJobTitle: text(currentJobTitle),
                 },
               }
             : undefined,

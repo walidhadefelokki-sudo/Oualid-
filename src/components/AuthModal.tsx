@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { EVENTS, trackEvent } from '../analytics';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, User, Building2, Mail, Lock, Eye, EyeOff, ArrowRight, ArrowLeft, Phone, Briefcase } from 'lucide-react';
+import { X, User, Building2, Mail, Lock, Eye, EyeOff, ArrowRight, ArrowLeft, Phone } from 'lucide-react';
 import api from '../services/api';
-import { WILAYAS } from '../constants';
 import Logo from './Logo';
 
 import { translations, Language } from '../translations';
@@ -48,9 +47,6 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
     // application they can actually place. The bio, the identity photo and
     // the oral presentation stay optional and are filled in later.
     phone: '',
-    wilaya: '',
-    city: '',
-    jobTitle: '',
   });
 
   const isRTL = language === 'ar';
@@ -74,9 +70,7 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
       passwordsDontMatch: "Passwords do not match.",
       companyNameRequired: "Please enter your company name.",
       phone: "Phone number",
-      wilaya: "Wilaya",
-      city: "City",
-      jobTitle: "Current or desired job title",
+
       profileRequired: "Please complete every field so employers can place your application.",
       invalidEmail: "Please enter a valid email address.",
       error: "An error occurred during registration."
@@ -99,9 +93,7 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
       passwordsDontMatch: "Les mots de passe ne correspondent pas.",
       companyNameRequired: "Veuillez indiquer le nom de votre entreprise.",
       phone: "Numéro de téléphone",
-      wilaya: "Wilaya",
-      city: "Ville",
-      jobTitle: "Poste actuel ou recherché",
+
       profileRequired: "Merci de compléter tous les champs pour que les recruteurs puissent situer votre candidature.",
       invalidEmail: "Veuillez entrer une adresse email valide.",
       error: "Une erreur est survenue lors de l'inscription."
@@ -124,9 +116,7 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
       passwordsDontMatch: "كلمات المرور غير متطابقة.",
       companyNameRequired: "يرجى إدخال اسم شركتك.",
       phone: "رقم الهاتف",
-      wilaya: "الولاية",
-      city: "المدينة",
-      jobTitle: "المنصب الحالي أو المطلوب",
+
       profileRequired: "يرجى إكمال جميع الحقول حتى يتمكن أصحاب العمل من تقييم ترشيحك.",
       invalidEmail: "يرجى إدخال عنوان بريد إلكتروني صحيح.",
       error: "حدث خطأ أثناء التسجيل."
@@ -182,9 +172,7 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
        single space, which would store a profile that looks filled in. */
     if (
       role === 'user' &&
-      [formData.name, formData.phone, formData.wilaya, formData.city, formData.jobTitle].some(
-        (value) => !value.trim()
-      )
+      [formData.name, formData.phone].some((value) => !value.trim())
     ) {
       setError(t.profileRequired);
       return;
@@ -204,9 +192,8 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
         lastName: role === 'user' ? (lastName || undefined) : undefined,
         companyName: role === 'employer' ? formData.companyName.trim() : undefined,
         phone: role === 'user' ? formData.phone.trim() : undefined,
-        wilaya: role === 'user' ? formData.wilaya : undefined,
-        city: role === 'user' ? formData.city.trim() : undefined,
-        currentJobTitle: role === 'user' ? formData.jobTitle.trim() : undefined,
+        // wilaya, city and currentJobTitle are asked for after the first
+        // application now, by CompleteProfilePrompt.
       });
 
       localStorage.setItem('token', data.token);
@@ -379,10 +366,13 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
                       </div>
                     </div>
 
-                    {/* A candidate's profile, asked for once at registration
-                        rather than left empty for a recruiter to receive.
-                        The bio, the identity photo and the oral presentation
-                        are deliberately not here — they stay optional. */}
+                    {/* A phone number, and nothing else beyond the name.
+                        Wilaya, city and job title used to be here too. They are
+                        still collected — CompleteProfilePrompt asks for them
+                        straight after the first application — but not between
+                        an advert and an account, which is where that traffic
+                        was being lost. A phone number stays because it is the
+                        only way left to reach somebody whose email is wrong. */}
                     {role === 'user' && (
                       <>
                         <div className="space-y-1.5">
@@ -406,62 +396,6 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="space-y-1.5">
-                            <label className={`block text-[10px] font-black text-gray-400 uppercase tracking-widest ${isRTL ? 'text-right' : ''}`}>
-                              {t.wilaya}
-                            </label>
-                            {/* The canonical list, so recruiters filtering by
-                                wilaya actually match what was typed. */}
-                            <select
-                              required
-                              value={formData.wilaya}
-                              onChange={(e) => setFormData({ ...formData, wilaya: e.target.value })}
-                              className={`w-full px-4 py-2.5 bg-gray-50 border border-gray-100 rounded-xl outline-none focus:border-[#173E7D] focus:bg-white transition-all font-medium text-base md:text-sm ${isRTL ? 'text-right' : ''}`}
-                            >
-                              <option value="">—</option>
-                              {WILAYAS.map((w) => (
-                                <option key={w} value={w}>
-                                  {w}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div className="space-y-1.5">
-                            <label className={`block text-[10px] font-black text-gray-400 uppercase tracking-widest ${isRTL ? 'text-right' : ''}`}>
-                              {t.city}
-                            </label>
-                            <input
-                              type="text"
-                              required
-                              autoComplete="address-level2"
-                              value={formData.city}
-                              onChange={(e) => setFormData({ ...formData, city: e.target.value })}
-                              className={`w-full px-4 py-2.5 bg-gray-50 border border-gray-100 rounded-xl outline-none focus:border-[#173E7D] focus:bg-white transition-all font-medium text-base md:text-sm ${isRTL ? 'text-right' : ''}`}
-                              placeholder="Bab Ezzouar"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label className={`block text-[10px] font-black text-gray-400 uppercase tracking-widest ${isRTL ? 'text-right' : ''}`}>
-                            {t.jobTitle}
-                          </label>
-                          <div className="relative">
-                            <div className={`absolute inset-y-0 ${isRTL ? 'right-4' : 'left-4'} flex items-center text-gray-400`}>
-                              <Briefcase size={18} />
-                            </div>
-                            <input
-                              type="text"
-                              required
-                              value={formData.jobTitle}
-                              onChange={(e) => setFormData({ ...formData, jobTitle: e.target.value })}
-                              className={`w-full ${isRTL ? 'pr-12 pl-5' : 'pl-12 pr-5'} py-2.5 bg-gray-50 border border-gray-100 rounded-xl outline-none focus:border-[#173E7D] focus:bg-white transition-all font-medium text-base md:text-sm ${isRTL ? 'text-right' : ''}`}
-                              placeholder="Développeur web"
-                            />
-                          </div>
-                        </div>
                       </>
                     )}
 

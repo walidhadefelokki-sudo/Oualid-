@@ -100,10 +100,12 @@ import RecruiterPlanCard, {
 } from './constants/recruiterPlans';
 import JobOfferCard from './components/JobOfferCard';
 import applicationService from './services/application.service';
+import candidateProfileService from './services/candidateProfile.service';
 import { shareJobLink } from './utils/shareJob';
 import { trackPageView } from './analytics';
 import EmailConfirmation from './components/EmailConfirmation';
 import TeamInvitation from './components/TeamInvitation';
+import CompleteProfilePrompt, { type ProfileGapFields } from './components/CompleteProfilePrompt';
 
 function TierLockedScreen({
   title,
@@ -358,6 +360,44 @@ export default function App() {
    *    would make them find it again.
    */
   const [pendingApplyJob, setPendingApplyJob] = useState<any>(null);
+
+  /* The profile details still missing after an application, if any.
+   *
+   * Null means nothing to ask for — either they were filled in at some point,
+   * or the profile could not be read, and a prompt we are not sure about is
+   * worse than none. Set only after an application succeeds. */
+  const [profileGap, setProfileGap] = useState<{
+    jobTitle: string | null;
+    initial: ProfileGapFields;
+  } | null>(null);
+
+  /**
+   * Which of the deferred fields the candidate has not given yet.
+   *
+   * Returns null when there is nothing to ask — all three are present, or the
+   * profile could not be read. Read from the server rather than from session
+   * state, because the session carries a name and a role and nothing else.
+   */
+  const missingProfileFields = async () => {
+    try {
+      const me = await candidateProfileService.getMyProfile();
+      const profile = me?.candidateProfile ?? {};
+      const initial: ProfileGapFields = {
+        // A marketplace signup has no phone on file: /freelance asks for a
+        // name and an email, and proves the number through its verified badge.
+        // Somebody who then applies to a job needs one, so it is asked here.
+        phone: profile.phone ?? '',
+        wilaya: profile.wilaya ?? '',
+        city: profile.city ?? '',
+        currentJobTitle: profile.currentJobTitle ?? '',
+      };
+      const incomplete = Object.values(initial).some((v) => !String(v).trim());
+      return incomplete ? initial : null;
+    } catch {
+      // A profile we cannot read is not a profile we should nag about.
+      return null;
+    }
+  };
   const [searchQuery, setSearchQuery] = useState('');
   const [searchLocation, setSearchLocation] = useState('');
   const [loginEmail, setLoginEmail] = useState('');
@@ -416,16 +456,35 @@ export default function App() {
 
     setApplying(true);
     try {
+      const appliedTo = selectedJob.title as string | undefined;
       await applicationService.applyToJob(selectedJob.id);
-      setShareNotice(
-        language === 'ar'
-          ? 'تم إرسال ترشحك بنجاح.'
-          : 'Votre candidature a été envoyée.'
-      );
-      setTimeout(() => setShareNotice(null), 3500);
       setSelectedJob(null);
       if (/^\/jobs\//.test(window.location.pathname)) {
         window.history.replaceState({}, '', '/');
+      }
+
+      /* The rest of the profile, now that the application has gone.
+       *
+       * Wilaya, city and job title were required at registration until they
+       * cost us the advert traffic they were meant to describe. Asked for
+       * here instead: the person has just applied, so they want the job, and
+       * answering is between them and nothing. Skippable — the profile page
+       * asks for the same fields whenever they come back — and skipped
+       * entirely for anyone who has already filled them in.
+       *
+       * The confirmation lives in the prompt itself, so there is no notice to
+       * show as well; the plain notice is for the case where it does not open.
+       */
+      const missing = await missingProfileFields();
+      if (missing) {
+        setProfileGap({ jobTitle: appliedTo ?? null, initial: missing });
+      } else {
+        setShareNotice(
+          language === 'ar'
+            ? 'تم إرسال ترشحك بنجاح.'
+            : 'Votre candidature a été envoyée.'
+        );
+        setTimeout(() => setShareNotice(null), 3500);
       }
     } catch (err) {
       const detail = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -928,13 +987,39 @@ export default function App() {
    * whether a session was restored first. It renders nothing when there is no
    * token to spend and nobody to remind. */
   const emailConfirmation = (
-    <EmailConfirmation
-      language={language}
-      unverified={Boolean(user) && user?.emailVerified === false}
-      onConfirmed={() =>
-        setUser((prev: any) => (prev ? { ...prev, emailVerified: true } : prev))
-      }
-    />
+    <>
+      <EmailConfirmation
+        language={language}
+        unverified={Boolean(user) && user?.emailVerified === false}
+        onConfirmed={() =>
+          setUser((prev: any) => (prev ? { ...prev, emailVerified: true } : prev))
+        }
+      />
+
+      {/* Rendered here, beside the confirmation card, for the same reason: an
+          application can be sent from the landing page or from the dashboard,
+          and this has to appear over whichever one is on screen. */}
+      {profileGap && (
+        <CompleteProfilePrompt
+          language={language}
+          jobTitle={profileGap.jobTitle}
+          initial={profileGap.initial}
+          onDone={(saved) => {
+            setProfileGap(null);
+            setShareNotice(
+              saved
+                ? language === 'ar'
+                  ? 'تم تحديث ملفك.'
+                  : 'Votre profil a été mis à jour.'
+                : language === 'ar'
+                  ? 'تم إرسال ترشحك بنجاح.'
+                  : 'Votre candidature a été envoyée.'
+            );
+            setTimeout(() => setShareNotice(null), 3500);
+          }}
+        />
+      )}
+    </>
   );
 
   if (user && view === 'dashboard' && user.role === 'admin') {

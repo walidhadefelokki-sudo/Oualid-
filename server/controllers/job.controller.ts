@@ -200,7 +200,18 @@ export const getJob = async (req: Request, res: Response, next: NextFunction) =>
   try {
     const job = await prisma.job.findUnique({
       where: { id: req.params.id },
-      include: { recruiter: true, company: true, category: true },
+      /* The whole Job row — the recruiter's edit form loads an offer through
+       * here and needs every column — but only what a visitor is meant to see
+       * of the employer. `company: true` sent the commercial register
+       * number, the NIF and the plan to anyone who opened an advert, and
+       * `recruiter: true` sent the recruiter's personal phone with it. This
+       * response is public and edge-cached for a minute. */
+      include: {
+        company: {
+          select: { id: true, name: true, slug: true, description: true, website: true, industry: true, size: true, foundedYear: true, country: true, city: true, verified: true, logo: { select: { url: true } } },
+        },
+        category: true,
+      },
     });
 
     if (!job) {

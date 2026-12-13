@@ -116,16 +116,25 @@ export const notifyApplicationStatus = async (params: {
 
 /** Recruiter: someone applied to one of their jobs. */
 export const notifyNewApplication = async (params: {
-  recruiterUserId: string;
+  /**
+   * Everybody on the company account, not only whoever published the offer.
+   *
+   * The dashboard's bell is shared data on a shared account: a colleague who
+   * can open the application, score it and move it forward should not have to
+   * hear about it from the person whose name happens to be on the offer.
+   */
+  recruiterUserIds: string[];
   candidateName: string;
   jobTitle: string;
 }): Promise<void> => {
-  await notify({
-    userId: params.recruiterUserId,
-    title: "Nouvelle candidature",
-    message: `${params.candidateName} a postulé au poste de « ${params.jobTitle} ».`,
-    type: NotificationType.INFO,
-  });
+  await notifyMany(
+    params.recruiterUserIds.map((userId) => ({
+      userId,
+      title: "Nouvelle candidature",
+      message: `${params.candidateName} a postulé au poste de « ${params.jobTitle} ».`,
+      type: NotificationType.INFO,
+    }))
+  );
 };
 
 /** Candidate: a newly published job looks like a match for them. */

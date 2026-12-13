@@ -179,7 +179,7 @@ export const companyService = {
   },
 
   /** Sends the invitation email. Throws with the server's message on refusal. */
-  async inviteMember(email: string, role: InvitableRole = "RECRUITER") {
+  async inviteMember(email: string, role: InvitableRole = "ADMIN") {
     const { data } = await api.post("/companies/me/members/invite", { email, role });
     return data.data.invitation as { id: string; email: string; role: string };
   },

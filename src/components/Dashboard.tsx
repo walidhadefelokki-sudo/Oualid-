@@ -1372,8 +1372,11 @@ export default function Dashboard({
   /** Whether this account may invite or remove. The server decides either way. */
   const [canManageTeam, setCanManageTeam] = useState(false);
   const [loadingTeam, setLoadingTeam] = useState(false);
+  /* Full access by default. Inviting a colleague onto a company account means
+   * they work on it as an equal; the narrower roles are a deliberate choice,
+   * not the default anybody falls into. */
   const [inviteRole, setInviteRole] =
-    useState<import('../services/company.service').InvitableRole>('RECRUITER');
+    useState<import('../services/company.service').InvitableRole>('ADMIN');
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [inviteSent, setInviteSent] = useState<string | null>(null);
   /** The invitation or member a destructive click is waiting on. */
@@ -5391,9 +5394,9 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                               <h4 className="font-bold text-[#173E7D]">{lt('Invite a new member', 'Inviter un nouveau membre', 'دعوة عضو جديد')}</h4>
                               <p className="text-xs text-gray-500">
                                 {lt(
-                                  'They receive a link by email, choose a password, and join this account.',
-                                  "La personne reçoit un lien par e-mail, choisit son mot de passe et rejoint ce compte.",
-                                  'سيصله رابط بالبريد، يختار كلمة مرور، وينضم إلى هذا الحساب.'
+                                  'They receive a link by email, choose a password, and work on this account with you — the same offers, candidates and tools.',
+                                  "La personne reçoit un lien par e-mail, choisit son mot de passe et travaille sur ce compte avec vous — mêmes offres, mêmes candidats, mêmes outils.",
+                                  'سيصله رابط بالبريد، يختار كلمة مرور، ويعمل على هذا الحساب معك — نفس العروض والمرشحين والأدوات.'
                                 )}
                               </p>
                             </div>
@@ -5413,12 +5416,17 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                             <select
                               value={inviteRole}
                               onChange={(e) => setInviteRole(e.target.value as any)}
-                              aria-label={lt('Role', 'Rôle', 'الدور')}
+                              aria-label={lt('Access', 'Accès', 'الوصول')}
                               className={`px-6 py-3 rounded-xl border border-blue-100 outline-none focus:border-[#173E7D] transition-all bg-white text-gray-700 font-bold ${isRTL ? 'text-right' : ''}`}
                             >
-                              <option value="RECRUITER">{lt('Recruiter — offers and candidates', 'Recruteur — offres et candidats', 'مسؤول توظيف — العروض والمرشحون')}</option>
+                              {/* Full access first and selected by default: the
+                                  point of inviting somebody is that they work
+                                  on the account as an equal. The narrower two
+                                  are there for an owner who wants to hand out
+                                  less, not as the path of least resistance. */}
+                              <option value="ADMIN">{lt('Full access — everything except owning the account', 'Accès complet — tout sauf la propriété du compte', 'وصول كامل — كل شيء ما عدا ملكية الحساب')}</option>
                               <option value="HR_MANAGER">{lt('HR manager — offers and candidates', 'Responsable RH — offres et candidats', 'مسؤول موارد بشرية — العروض والمرشحون')}</option>
-                              <option value="ADMIN">{lt('Admin — can also manage the team', 'Administrateur — gère aussi l\'équipe', 'مدير — يدير الفريق أيضاً')}</option>
+                              <option value="RECRUITER">{lt('Recruiter — offers and candidates', 'Recruteur — offres et candidats', 'مسؤول توظيف — العروض والمرشحون')}</option>
                             </select>
                           </div>
                           <div className={`flex flex-wrap gap-3 ${isRTL ? 'flex-row-reverse' : ''}`}>

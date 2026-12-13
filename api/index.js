@@ -2584,12 +2584,14 @@ var notifyApplicationStatus = async (params) => {
   await notify({ userId: params.candidateUserId, ...content });
 };
 var notifyNewApplication = async (params) => {
-  await notify({
-    userId: params.recruiterUserId,
-    title: "Nouvelle candidature",
-    message: `${params.candidateName} a postul\xE9 au poste de \xAB ${params.jobTitle} \xBB.`,
-    type: NotificationType.INFO
-  });
+  await notifyMany(
+    params.recruiterUserIds.map((userId) => ({
+      userId,
+      title: "Nouvelle candidature",
+      message: `${params.candidateName} a postul\xE9 au poste de \xAB ${params.jobTitle} \xBB.`,
+      type: NotificationType.INFO
+    }))
+  );
 };
 var notifyJobMatch = async (params) => {
   await notifyMany(
@@ -3000,6 +3002,13 @@ var resolveRecruiterScope = async (userId) => {
   };
 };
 var recruiterTeamIds = async (userId) => (await resolveRecruiterScope(userId))?.teamIds ?? [];
+var companyMemberUserIds = async (companyId) => {
+  const members = await prisma_default.companyMember.findMany({
+    where: { companyId },
+    select: { recruiter: { select: { userId: true } } }
+  });
+  return [...new Set(members.map((m) => m.recruiter.userId))];
+};
 
 // server/controllers/job.controller.ts
 var slugify3 = (title) => {
@@ -10428,13 +10437,13 @@ var applyToJob = async (req, res, next) => {
       );
     });
     const candidateName = `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() || user.email;
-    if (job.recruiter?.userId) {
-      notifyNewApplication({
-        recruiterUserId: job.recruiter.userId,
+    companyMemberUserIds(job.companyId).then(
+      (userIds) => notifyNewApplication({
+        recruiterUserIds: userIds.length ? userIds : job.recruiter?.userId ? [job.recruiter.userId] : [],
         candidateName,
         jobTitle: job.title
-      });
-    }
+      })
+    ).catch((error) => console.error("New application notification failed:", error));
     const recruiterUser = job.recruiter?.user;
     const recruiterReachable = !!recruiterUser?.email && recruiterUser.status !== "SUSPENDED" && recruiterUser.status !== "DELETED" && !recruiterUser.deletedAt;
     await deliverEmail(
@@ -14214,7 +14223,7 @@ var acceptCompanyInvitation = async (params) => {
 };
 
 // server/controllers/company.controller.ts
-var CAN_MANAGE_TEAM = ["OWNER", "ADMIN"];
+var ACCOUNT_ADMINS = ["OWNER", "ADMIN"];
 var INVITATION_REFUSALS = {
   invalid: "Ce lien d'invitation n'est pas valide.",
   expired: "Cette invitation a expir\xE9. Demandez \xE0 votre coll\xE8gue de la renvoyer.",
@@ -14315,7 +14324,7 @@ var getMyCompanyMembers = async (req, res, next) => {
       data: {
         // Who may invite or remove, so the panel can hide the buttons it would
         // only be refused for. The server decides either way.
-        canManageTeam: CAN_MANAGE_TEAM.includes(membership.role) || req.user.role === "ADMIN",
+        canManageTeam: ACCOUNT_ADMINS.includes(membership.role) || req.user.role === "ADMIN",
         invitations: invitations.map((i) => ({
           id: i.id,
           email: i.email,
@@ -14342,8 +14351,13 @@ var getMyCompanyMembers = async (req, res, next) => {
 var updateMyCompany = async (req, res, next) => {
   try {
     const membership = await resolveMembership(req.user.id);
-    if (membership.role !== "OWNER" && req.user.role !== "ADMIN") {
-      return next(new AppError("Only the company owner can edit this profile.", 403));
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user.role !== "ADMIN") {
+      return next(
+        new AppError(
+          "Seul le propri\xE9taire ou un administrateur du compte peut modifier ce profil.",
+          403
+        )
+      );
     }
     const body = req.body;
     const data = {};
@@ -14393,8 +14407,13 @@ var updateMyCompanyLogo = async (req, res, next) => {
   let storedPath = null;
   try {
     const membership = await resolveMembership(req.user.id);
-    if (membership.role !== "OWNER" && req.user.role !== "ADMIN") {
-      return next(new AppError("Only the company owner can change the logo.", 403));
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user.role !== "ADMIN") {
+      return next(
+        new AppError(
+          "Seul le propri\xE9taire ou un administrateur du compte peut changer le logo.",
+          403
+        )
+      );
     }
     const image = validateAvatarUpload(req.file);
     const previousLogoId = membership.company.logo?.id ?? null;
@@ -14522,7 +14541,7 @@ var getMySubscription = async (req, res, next) => {
 var inviteCompanyMember = async (req, res, next) => {
   try {
     const membership = await resolveMembership(req.user.id);
-    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user.role !== "ADMIN") {
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user.role !== "ADMIN") {
       return next(
         new AppError("Seul le propri\xE9taire du compte peut inviter un coll\xE8gue.", 403)
       );
@@ -14531,7 +14550,7 @@ var inviteCompanyMember = async (req, res, next) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       return next(new AppError("Entrez une adresse e-mail valide.", 400));
     }
-    const role = isInvitableRole(req.body?.role) ? req.body.role : "RECRUITER";
+    const role = isInvitableRole(req.body?.role) ? req.body.role : "ADMIN";
     const issued = await issueCompanyInvitation({
       companyId: membership.companyId,
       email,
@@ -14576,7 +14595,7 @@ var inviteCompanyMember = async (req, res, next) => {
 var revokeCompanyInvitation = async (req, res, next) => {
   try {
     const membership = await resolveMembership(req.user.id);
-    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user.role !== "ADMIN") {
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user.role !== "ADMIN") {
       return next(
         new AppError("Seul le propri\xE9taire du compte peut annuler une invitation.", 403)
       );
@@ -14601,7 +14620,7 @@ var revokeCompanyInvitation = async (req, res, next) => {
 var removeCompanyMember = async (req, res, next) => {
   try {
     const membership = await resolveMembership(req.user.id);
-    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user.role !== "ADMIN") {
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user.role !== "ADMIN") {
       return next(
         new AppError("Seul le propri\xE9taire du compte peut retirer un membre.", 403)
       );
@@ -14619,7 +14638,38 @@ var removeCompanyMember = async (req, res, next) => {
     if (target.recruiterId === membership.recruiterId) {
       return next(new AppError("Vous ne pouvez pas vous retirer vous-m\xEAme.", 400));
     }
-    await prisma_default.companyMember.delete({ where: { id: target.id } });
+    const owner = await prisma_default.companyMember.findFirst({
+      where: { companyId: membership.companyId, role: "OWNER" },
+      select: { recruiterId: true }
+    });
+    if (!owner) {
+      return next(
+        new AppError("Ce compte n'a pas de propri\xE9taire. Contactez le support.", 409)
+      );
+    }
+    await prisma_default.$transaction([
+      prisma_default.job.updateMany({
+        // Scoped to this company as well as to the person: an account on two
+        // companies must not have the other one's offers reassigned here.
+        where: { companyId: membership.companyId, recruiterId: target.recruiterId },
+        data: { recruiterId: owner.recruiterId }
+      }),
+      prisma_default.application.updateMany({
+        where: {
+          recruiterId: target.recruiterId,
+          job: { companyId: membership.companyId }
+        },
+        data: { recruiterId: owner.recruiterId }
+      }),
+      prisma_default.preselection.updateMany({
+        where: {
+          recruiterId: target.recruiterId,
+          application: { job: { companyId: membership.companyId } }
+        },
+        data: { recruiterId: owner.recruiterId }
+      }),
+      prisma_default.companyMember.delete({ where: { id: target.id } })
+    ]);
     res.status(200).json({ status: "success", data: null });
   } catch (err) {
     next(err);

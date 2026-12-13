@@ -99,3 +99,19 @@ export const resolveRecruiterScope = async (
  */
 export const recruiterTeamIds = async (userId: string): Promise<string[]> =>
   (await resolveRecruiterScope(userId))?.teamIds ?? [];
+
+/**
+ * The User ids of everybody on a company account.
+ *
+ * For things addressed to people rather than filtered by them — a notification
+ * that somebody applied belongs on every colleague's bell, not only on the
+ * bell of whoever happened to publish the offer.
+ */
+export const companyMemberUserIds = async (companyId: string): Promise<string[]> => {
+  const members = await prisma.companyMember.findMany({
+    where: { companyId },
+    select: { recruiter: { select: { userId: true } } },
+  });
+
+  return [...new Set(members.map((m) => m.recruiter.userId))];
+};

@@ -31,6 +31,7 @@ process.env.DATABASE_URL = url;
 const prisma = new PrismaClient({ datasources: { db: { url } } });
 
 const invitations = await import("./companyInvitation.service");
+const scope = await import("../utils/companyScope");
 
 const TAG = "invite-test";
 const OWNER_EMAIL = `${TAG}-owner@example.invalid`;
@@ -314,6 +315,105 @@ describe("acceptCompanyInvitation", () => {
     ).toEqual({ ok: false, reason: "revoked" });
 
     expect(await prisma.user.findUnique({ where: { email: GUEST_EMAIL } })).toBeNull();
+  });
+});
+
+/**
+ * The other half of joining: once in, the colleague must see the same data.
+ *
+ * Every recruitment row carries the recruiter id of whoever created it, so a
+ * colleague with their own RecruiterProfile would land on an empty dashboard
+ * unless reads resolve the whole company. This is the rule those reads use.
+ */
+describe("company scope after joining", () => {
+  /** Joins GUEST_EMAIL to the company and returns both sides' ids. */
+  const joinGuest = async () => {
+    const issued = await invite();
+    if (issued.ok === false) throw new Error("expected an invitation");
+
+    const accepted = await invitations.acceptCompanyInvitation({
+      token: issued.token,
+      firstName: "Nadia",
+      password: "un-mot-de-passe-long",
+    });
+    if (accepted.ok === false) throw new Error("expected to join");
+
+    const guest = await prisma.user.findUniqueOrThrow({
+      where: { email: GUEST_EMAIL },
+      select: { id: true, recruiterProfile: { select: { id: true } } },
+    });
+    const owner = await prisma.user.findUniqueOrThrow({
+      where: { email: OWNER_EMAIL },
+      select: { recruiterProfile: { select: { id: true } } },
+    });
+
+    return {
+      guestUserId: guest.id,
+      guestRecruiterId: guest.recruiterProfile!.id,
+      ownerRecruiterId: owner.recruiterProfile!.id,
+    };
+  };
+
+  it("gives the new colleague the whole team, not just themselves", async () => {
+    const { guestUserId, guestRecruiterId, ownerRecruiterId } = await joinGuest();
+
+    const resolved = await scope.resolveRecruiterScope(guestUserId);
+
+    expect(resolved).not.toBeNull();
+    expect(resolved!.companyId).toBe(companyId);
+    expect(resolved!.selfId).toBe(guestRecruiterId);
+    expect([...resolved!.teamIds].sort()).toEqual(
+      [guestRecruiterId, ownerRecruiterId].sort()
+    );
+  });
+
+  it("gives the owner the new colleague too, so it reads both ways", async () => {
+    const { guestRecruiterId, ownerRecruiterId } = await joinGuest();
+
+    expect((await scope.recruiterTeamIds(ownerUserId)).sort()).toEqual(
+      [guestRecruiterId, ownerRecruiterId].sort()
+    );
+  });
+
+  it("keeps a recruiter with no company able to see their own rows", async () => {
+    // Widening the scope to the company must never be a way to lose access to
+    // your own data. Older accounts exist with no membership at all.
+    const lone = await prisma.user.create({
+      data: {
+        email: OTHER_EMAIL,
+        password: "x",
+        role: "RECRUITER",
+        recruiterProfile: { create: {} },
+      },
+      select: { id: true, recruiterProfile: { select: { id: true } } },
+    });
+
+    const resolved = await scope.resolveRecruiterScope(lone.id);
+
+    expect(resolved).toEqual({
+      selfId: lone.recruiterProfile!.id,
+      teamIds: [lone.recruiterProfile!.id],
+      companyId: null,
+      role: null,
+    });
+  });
+
+  it("names every member for things addressed to people, not filtered by them", async () => {
+    const { guestUserId } = await joinGuest();
+
+    expect((await scope.companyMemberUserIds(companyId)).sort()).toEqual(
+      [ownerUserId, guestUserId].sort()
+    );
+  });
+
+  it("returns nothing for an account that is not a recruiter", async () => {
+    const candidate = await prisma.user.create({
+      data: { email: OTHER_EMAIL, password: "x", role: "CANDIDATE" },
+      select: { id: true },
+    });
+
+    expect(await scope.resolveRecruiterScope(candidate.id)).toBeNull();
+    expect(await scope.recruiterTeamIds(candidate.id)).toEqual([]);
   });
 });
 

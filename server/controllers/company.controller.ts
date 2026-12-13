@@ -26,13 +26,16 @@ import { getRecruiterPlan } from "../middleware/tier.middleware";
 import { mapPlanToTier, signToken } from "./auth.controller";
 
 /**
- * Who may change who is on the account.
+ * Who administers the account itself, as opposed to working on it.
  *
- * A recruiter working under the company is there to work on offers, not to
- * decide who else gets the keys; an HR manager manages candidates, not
- * colleagues. Owner and admin only.
+ * These two may invite and remove colleagues and edit the company profile.
+ * A recruiter or an HR manager does everything the day-to-day job needs —
+ * publish offers, read candidatures, run the filtrage IA, preselect, score —
+ * but deciding who else gets the keys, and what the company is called,
+ * belongs to the owner and to whoever they deliberately made an
+ * administrator.
  */
-const CAN_MANAGE_TEAM: CompanyMemberRole[] = ["OWNER", "ADMIN"];
+const ACCOUNT_ADMINS: CompanyMemberRole[] = ["OWNER", "ADMIN"];
 
 /** Why a link did not work, in the words the recipient sees. */
 const INVITATION_REFUSALS: Record<string, string> = {
@@ -183,7 +186,7 @@ export const getMyCompanyMembers = async (
         // Who may invite or remove, so the panel can hide the buttons it would
         // only be refused for. The server decides either way.
         canManageTeam:
-          CAN_MANAGE_TEAM.includes(membership.role) || req.user!.role === "ADMIN",
+          ACCOUNT_ADMINS.includes(membership.role) || req.user!.role === "ADMIN",
         invitations: invitations.map((i) => ({
           id: i.id,
           email: i.email,
@@ -218,10 +221,20 @@ export const updateMyCompany = async (req: Request, res: Response, next: NextFun
   try {
     const membership = await resolveMembership(req.user!.id);
 
-    // Only an owner edits the company. On a multi-account plan the other
-    // members are recruiters working under it, not administrators of it.
-    if (membership.role !== "OWNER" && req.user!.role !== "ADMIN") {
-      return next(new AppError("Only the company owner can edit this profile.", 403));
+    /* The owner and anyone they made an administrator.
+     *
+     * Not every member: a recruiter working under the account is there to work
+     * on offers, and the company's name, logo and sector are the account's
+     * identity rather than part of that work. An invited administrator is
+     * exactly the person the owner chose to share that with.
+     */
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user!.role !== "ADMIN") {
+      return next(
+        new AppError(
+          "Seul le propriétaire ou un administrateur du compte peut modifier ce profil.",
+          403
+        )
+      );
     }
 
     const body = req.body as Record<string, unknown>;
@@ -291,8 +304,13 @@ export const updateMyCompanyLogo = async (req: Request, res: Response, next: Nex
   try {
     const membership = await resolveMembership(req.user!.id);
 
-    if (membership.role !== "OWNER" && req.user!.role !== "ADMIN") {
-      return next(new AppError("Only the company owner can change the logo.", 403));
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user!.role !== "ADMIN") {
+      return next(
+        new AppError(
+          "Seul le propriétaire ou un administrateur du compte peut changer le logo.",
+          403
+        )
+      );
     }
 
     // Throws a 400 for the wrong format, an empty file, or bytes that do not
@@ -492,7 +510,7 @@ export const inviteCompanyMember = async (
   try {
     const membership = await resolveMembership(req.user!.id);
 
-    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user!.role !== "ADMIN") {
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user!.role !== "ADMIN") {
       return next(
         new AppError("Seul le propriétaire du compte peut inviter un collègue.", 403)
       );
@@ -503,9 +521,15 @@ export const inviteCompanyMember = async (
       return next(new AppError("Entrez une adresse e-mail valide.", 400));
     }
 
-    // Defaults to RECRUITER: the narrowest of the three, so an invitation sent
-    // without naming a role cannot hand out more than was intended.
-    const role = isInvitableRole(req.body?.role) ? req.body.role : "RECRUITER";
+    /* Defaults to ADMIN, which is full access short of owning the account.
+     *
+     * The narrowest default would be the safer-looking choice, but it is the
+     * wrong one here: the point of inviting somebody is that they work on this
+     * account as an equal, and an invitation is sent deliberately by an owner
+     * to a colleague they already trust. An owner who wants to hand out less
+     * picks RECRUITER or HR_MANAGER in the form.
+     */
+    const role = isInvitableRole(req.body?.role) ? req.body.role : "ADMIN";
 
     const issued = await issueCompanyInvitation({
       companyId: membership.companyId,
@@ -575,7 +599,7 @@ export const revokeCompanyInvitation = async (
   try {
     const membership = await resolveMembership(req.user!.id);
 
-    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user!.role !== "ADMIN") {
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user!.role !== "ADMIN") {
       return next(
         new AppError("Seul le propriétaire du compte peut annuler une invitation.", 403)
       );
@@ -606,9 +630,15 @@ export const revokeCompanyInvitation = async (
 /**
  * Removes a colleague from the company account.
  *
- * Only the membership goes: the person keeps their login and their name stays
- * on everything they did, because an offer they published and the candidates
- * who applied to it belong to the company's record, not to their session.
+ * The person keeps their login; only their access to this company goes.
+ *
+ * Their work does not go with them. A Job, an Application and a Preselection
+ * each carry the recruiter id of whoever created it, and the dashboard reads
+ * the company's data by that set of ids — so simply deleting the membership
+ * would drop every offer they had published out of the company's list while
+ * leaving it live on the site, still collecting applications nobody could
+ * see. The rows are handed to the owner instead, in the same transaction as
+ * the removal, because the work belongs to the company either way.
  *
  * The owner cannot be removed — a company with no owner has nobody who can
  * edit it or invite anybody back — and nobody can remove themselves, which
@@ -622,7 +652,7 @@ export const removeCompanyMember = async (
   try {
     const membership = await resolveMembership(req.user!.id);
 
-    if (!CAN_MANAGE_TEAM.includes(membership.role) && req.user!.role !== "ADMIN") {
+    if (!ACCOUNT_ADMINS.includes(membership.role) && req.user!.role !== "ADMIN") {
       return next(
         new AppError("Seul le propriétaire du compte peut retirer un membre.", 403)
       );
@@ -643,7 +673,42 @@ export const removeCompanyMember = async (
       return next(new AppError("Vous ne pouvez pas vous retirer vous-même.", 400));
     }
 
-    await prisma.companyMember.delete({ where: { id: target.id } });
+    // Where their work goes. The owner always exists — a company is created
+    // with one — so there is always somebody on the account to hand it to.
+    const owner = await prisma.companyMember.findFirst({
+      where: { companyId: membership.companyId, role: "OWNER" },
+      select: { recruiterId: true },
+    });
+
+    if (!owner) {
+      return next(
+        new AppError("Ce compte n'a pas de propriétaire. Contactez le support.", 409)
+      );
+    }
+
+    await prisma.$transaction([
+      prisma.job.updateMany({
+        // Scoped to this company as well as to the person: an account on two
+        // companies must not have the other one's offers reassigned here.
+        where: { companyId: membership.companyId, recruiterId: target.recruiterId },
+        data: { recruiterId: owner.recruiterId },
+      }),
+      prisma.application.updateMany({
+        where: {
+          recruiterId: target.recruiterId,
+          job: { companyId: membership.companyId },
+        },
+        data: { recruiterId: owner.recruiterId },
+      }),
+      prisma.preselection.updateMany({
+        where: {
+          recruiterId: target.recruiterId,
+          application: { job: { companyId: membership.companyId } },
+        },
+        data: { recruiterId: owner.recruiterId },
+      }),
+      prisma.companyMember.delete({ where: { id: target.id } }),
+    ]);
 
     res.status(200).json({ status: "success", data: null });
   } catch (err) {

@@ -12,7 +12,7 @@ import {
   notifyNewApplication,
 } from "../services/notification.service";
 import { searchCvDirectory } from "../services/cvDirectory.service";
-import { recruiterTeamIds } from "../utils/companyScope";
+import { companyMemberUserIds, recruiterTeamIds } from "../utils/companyScope";
 
 export const applyToJob = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -136,16 +136,30 @@ export const applyToJob = async (req: Request, res: Response, next: NextFunction
     const candidateName =
       `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() || user.email;
 
-    // Tell the recruiter, in-app. Fire-and-forget for the same reason as the
-    // email below: the application is saved, and a notification failure must
-    // not surface as a failed application.
-    if (job.recruiter?.userId) {
-      notifyNewApplication({
-        recruiterUserId: job.recruiter.userId,
-        candidateName,
-        jobTitle: job.title,
-      });
-    }
+    /* Tell the company, in-app.
+     *
+     * Every member, not only whoever published the offer: on a shared account
+     * any of them can open the application and move it forward, and a bell
+     * that only rings for one person makes the others wait on them.
+     *
+     * Fire-and-forget for the same reason as the email below: the application
+     * is saved, and a notification failure must not surface as a failed
+     * application. Falls back to the posting recruiter if the company has no
+     * members, which should not happen but must not mean silence.
+     */
+    companyMemberUserIds(job.companyId)
+      .then((userIds) =>
+        notifyNewApplication({
+          recruiterUserIds: userIds.length
+            ? userIds
+            : job.recruiter?.userId
+              ? [job.recruiter.userId]
+              : [],
+          candidateName,
+          jobTitle: job.title,
+        })
+      )
+      .catch((error) => console.error("New application notification failed:", error));
 
     /* Who gets told, by e-mail.
      *

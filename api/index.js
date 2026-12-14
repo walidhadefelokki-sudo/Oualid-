@@ -10418,8 +10418,11 @@ var applyToJob = async (req, res, next) => {
     if (!user.candidateProfile.resumeId) {
       return next(
         new AppError(
-          "Please upload your CV to your profile before applying.",
-          400
+          `Ajoutez d'abord votre CV \xE0 votre profil : ouvrez \xAB Mon profil \xBB, puis \xAB T\xE9l\xE9verser un CV \xBB au format PDF, DOC ou DOCX, et revenez postuler.
+Add your CV to your profile first: open "My profile", then "Upload CV" as a PDF, DOC or DOCX file, and come back to apply.
+\u0623\u0636\u0641 \u0633\u064A\u0631\u062A\u0643 \u0627\u0644\u0630\u0627\u062A\u064A\u0629 \u0625\u0644\u0649 \u0645\u0644\u0641\u0643 \u0623\u0648\u0644\u0627\u064B: \u0627\u0641\u062A\u062D \xAB\u0645\u0644\u0641\u064A \u0627\u0644\u0634\u062E\u0635\u064A\xBB \u062B\u0645 \xAB\u0631\u0641\u0639 \u0627\u0644\u0633\u064A\u0631\u0629 \u0627\u0644\u0630\u0627\u062A\u064A\u0629\xBB \u0628\u0635\u064A\u063A\u0629 PDF \u0623\u0648 DOC \u0623\u0648 DOCX\u060C \u062B\u0645 \u0639\u062F \u0644\u0644\u062A\u0631\u0634\u062D.`,
+          400,
+          "CV_REQUIRED"
         )
       );
     }

@@ -2958,6 +2958,19 @@ export default function Dashboard({
         return;
       }
 
+      /* No CV on the profile. Same treatment as the quiz: the message
+         already says where the button is, so open the page that has it
+         rather than leave them to find it. Shown unprefixed — it is an
+         instruction in three languages, and "Erreur :" in one of them in
+         front of it reads as a failure rather than a next step. */
+      if (error?.response?.data?.code === 'CV_REQUIRED') {
+        alert(message);
+        setShowApplyConfirmation(false);
+        setSelectedJob(null);
+        setActiveTab('profile');
+        return;
+      }
+
       alert(lt(`Error: ${message}`, `Erreur: ${message}`, `خطأ: ${message}`));
     }
   };

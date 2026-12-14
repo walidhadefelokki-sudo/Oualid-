@@ -67,10 +67,27 @@ export const applyToJob = async (req: Request, res: Response, next: NextFunction
     }
 
     if (!user.candidateProfile.resumeId) {
+      /* All three languages, and the way to fix it.
+       *
+       * This endpoint has no language to answer in — the dashboard and the
+       * landing page both show whatever it says, whichever language the
+       * person is reading the site in — so saying it once in each is what
+       * reaches everybody. "Upload your CV" on its own left people looking
+       * for a button the apply dialog does not have, so each line names
+       * where it is and what it accepts.
+       *
+       * Split across lines rather than run together: on its own line the
+       * Arabic is laid out as a single right-to-left run, instead of
+       * fighting the two Latin sentences for direction. */
       return next(
         new AppError(
-          "Please upload your CV to your profile before applying.",
-          400
+          "Ajoutez d'abord votre CV à votre profil : ouvrez « Mon profil », puis « Téléverser un CV » au format PDF, DOC ou DOCX, et revenez postuler." +
+            "\n" +
+            "Add your CV to your profile first: open \"My profile\", then \"Upload CV\" as a PDF, DOC or DOCX file, and come back to apply." +
+            "\n" +
+            "أضف سيرتك الذاتية إلى ملفك أولاً: افتح «ملفي الشخصي» ثم «رفع السيرة الذاتية» بصيغة PDF أو DOC أو DOCX، ثم عد للترشح.",
+          400,
+          "CV_REQUIRED"
         )
       );
     }

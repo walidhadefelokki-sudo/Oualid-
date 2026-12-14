@@ -494,7 +494,9 @@ export default function App() {
             ? 'تعذر إرسال ترشحك.'
             : "Votre candidature n'a pas pu être envoyée.")
       );
-      setTimeout(() => setShareNotice(null), 4500);
+      /* A message that came back in three languages needs longer on
+         screen than a one-line failure does. */
+      setTimeout(() => setShareNotice(null), detail?.includes('\n') ? 12000 : 4500);
     } finally {
       setApplying(false);
     }
@@ -2305,7 +2307,10 @@ export default function App() {
       {/* Application Modal */}
       <AnimatePresence>
         {shareNotice && (
-          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[120] px-6 py-3 rounded-2xl bg-[#0B1E3D] text-white font-bold text-sm shadow-2xl border border-[#D4AF37]/40">
+          /* whitespace-pre-line and a width: a notice can now be three
+             sentences in three languages, and as a single line it ran off
+             both edges of a phone. */
+          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[120] w-[calc(100vw-2rem)] max-w-xl px-6 py-3.5 rounded-2xl bg-[#0B1E3D] text-white font-bold text-sm text-center leading-relaxed whitespace-pre-line shadow-2xl border border-[#D4AF37]/40">
             {shareNotice}
           </div>
         )}

@@ -2307,11 +2307,22 @@ export default function App() {
       {/* Application Modal */}
       <AnimatePresence>
         {shareNotice && (
-          /* whitespace-pre-line and a width: a notice can now be three
-             sentences in three languages, and as a single line it ran off
-             both edges of a phone. */
-          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[120] w-[calc(100vw-2rem)] max-w-xl px-6 py-3.5 rounded-2xl bg-[#0B1E3D] text-white font-bold text-sm text-center leading-relaxed whitespace-pre-line shadow-2xl border border-[#D4AF37]/40">
-            {shareNotice}
+          /* One element per line, each with dir="auto".
+
+             A notice can now be three sentences in three languages. As a
+             single run of text it ran off both edges of a phone; with the
+             lines merely preserved, the Arabic one was laid out with a
+             left-to-right base direction and came apart as soon as it
+             wrapped — "DOCX" ended up at the head of the second line.
+             dir="auto" takes each line's direction from its own first
+             strong character, which puts the Arabic right-to-left and
+             leaves the two Latin lines alone. */
+          <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[120] w-[calc(100vw-2rem)] max-w-xl px-6 py-3.5 rounded-2xl bg-[#0B1E3D] text-white font-bold text-sm text-center leading-relaxed shadow-2xl border border-[#D4AF37]/40">
+            {shareNotice.split('\n').map((line, i) => (
+              <p key={i} dir="auto" className={i > 0 ? 'mt-1.5' : undefined}>
+                {line}
+              </p>
+            ))}
           </div>
         )}
 

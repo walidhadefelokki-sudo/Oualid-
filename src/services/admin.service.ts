@@ -84,6 +84,10 @@ export interface AdminJobApplication {
   status: "PENDING" | "REVIEWING" | "SHORTLISTED" | "INTERVIEW" | "HIRED" | "REJECTED";
   appliedAt: string;
   finalScore: number | null;
+  /** The AI's match between this CV and the offer, 0-100. Null until analysed. */
+  aiScore: number | null;
+  /** Null when no analysis was ever started for this application. */
+  aianalysis: { status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED" } | null;
   candidate: {
     id: string;
     headline: string | null;

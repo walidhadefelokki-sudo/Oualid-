@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from "react";
-import { ChevronDown, FileText, RefreshCw, Search, Star, Trash2 } from "lucide-react";
+import { ChevronDown, FileText, RefreshCw, Search, Sparkles, Star, Trash2 } from "lucide-react";
 import adminService, {
   AdminJob,
   AdminJobApplication,
   AdminJobStatus,
 } from "../../services/admin.service";
 import candidateProfileService from "../../services/candidateProfile.service";
+import { AI_THRESHOLDS } from "../../constants/preselection";
 
 /**
  * Job offers, for the super admin.
@@ -33,6 +34,54 @@ const APPLICATION_STATUS: Record<AdminJobApplication["status"], { label: string;
   INTERVIEW: { label: "Entretien", style: "bg-violet-50 text-violet-600" },
   HIRED: { label: "Recruté", style: "bg-emerald-100 text-emerald-700" },
   REJECTED: { label: "Refusé", style: "bg-red-50 text-red-500" },
+};
+
+/**
+ * The AI match, as a badge.
+ *
+ * Same thresholds the recruiter's own ranking uses, so a candidate does not
+ * read as strong on one screen and ordinary on another. A score the AI has
+ * not produced is not a zero: it says why there is no number instead of
+ * showing one that would be read as a bad match.
+ */
+const MatchBadge: React.FC<{ application: AdminJobApplication }> = ({ application }) => {
+  const { aiScore, aianalysis } = application;
+
+  if (aiScore === null || aiScore === undefined) {
+    const label =
+      aianalysis?.status === "FAILED"
+        ? "Échec"
+        : aianalysis?.status === "PROCESSING" || aianalysis?.status === "PENDING"
+          ? "En cours"
+          : "Non analysé";
+    return (
+      <span className="text-[11px] font-bold text-primary/30" title="Aucun score d'analyse IA">
+        {label}
+      </span>
+    );
+  }
+
+  const score = Math.round(aiScore);
+  const style =
+    score >= AI_THRESHOLDS.excellent
+      ? "bg-emerald-50 text-emerald-600"
+      : score >= AI_THRESHOLDS.good
+        ? "bg-blue-50 text-blue-600"
+        : score >= AI_THRESHOLDS.average
+          ? "bg-amber-50 text-amber-600"
+          : score >= AI_THRESHOLDS.low
+            ? "bg-orange-50 text-orange-600"
+            : "bg-red-50 text-red-500";
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-bold ${style}`}
+      title={`Correspondance IA : ${score}%`}
+    >
+      <Sparkles size={11} aria-hidden="true" />
+      {score}%
+    </span>
+  );
 };
 
 /**
@@ -98,6 +147,11 @@ const JobApplications: React.FC<{ jobId: string }> = ({ jobId }) => {
             <div className="text-xs text-primary/60 w-28">{a.candidate.wilaya || "—"}</div>
             <div className="text-xs text-primary/60 w-24">
               {new Date(a.appliedAt).toLocaleDateString("fr-DZ")}
+            </div>
+            {/* Before the application's own status: the match is what decides
+                whether the status is worth looking at. */}
+            <div className="w-24 text-center">
+              <MatchBadge application={a} />
             </div>
             <span
               className={`px-2 py-1 rounded-full text-[11px] font-bold ${status?.style ?? ""}`}

@@ -11807,6 +11807,14 @@ var getJobApplicationsAdmin = async (req, res, next) => {
         status: true,
         appliedAt: true,
         finalScore: true,
+        /* The AI match, and whether there is one to read.
+         *
+         * aiScore is written from the analysis's overall score, so a null
+         * means one of two different things: the offer was never analysed,
+         * or the analysis ran and failed. The status tells them apart, which
+         * is the difference between "run it" and "look at why it broke". */
+        aiScore: true,
+        aianalysis: { select: { status: true } },
         candidate: {
           select: {
             id: true,

@@ -594,7 +594,13 @@ Gérez vos candidats présélectionnés, planifiez des entretiens et finalisez v
           {/* DESKTOP TABLE                                               */}
           {/* =========================================================== */}
 
-          <div className="hidden xl:block overflow-hidden rounded-3xl border bg-white">
+          {/* overflow-x-auto, not overflow-hidden. The table is `w-full` but its
+              columns have a natural minimum width that long names and long
+              e-mail addresses push past the container, and the rounded corners
+              were clipping the right-hand columns — Statut and Actions — with
+              no way to scroll to them. See QuizResults for the same fix. */}
+
+          <div className="hidden xl:block overflow-x-auto rounded-3xl border bg-white">
 
             <table className="w-full">
 
@@ -602,37 +608,37 @@ Gérez vos candidats présélectionnés, planifiez des entretiens et finalisez v
 
                 <tr>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Candidate
 
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Position
 
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Experience
 
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     AI Score
 
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Status
 
                   </th>
 
-                  <th className="px-6 py-5 text-right text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-right text-xs font-black uppercase tracking-widest">
 
                     Actions
 
@@ -666,7 +672,7 @@ Gérez vos candidats présélectionnés, planifiez des entretiens et finalisez v
 
                     {/* Candidate */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       <div className="flex items-center gap-4">
 
@@ -688,7 +694,14 @@ Gérez vos candidats présélectionnés, planifiez des entretiens et finalisez v
 
                           </p>
 
-                          <p className="text-sm text-slate-500">
+                          {/* An address like nadinekindacool669@gmail.com has no
+                              spaces to wrap at, so one of them sets the width
+                              of the whole column and squeezes the rest of the
+                              table. Truncated here, in full in the tooltip. */}
+                          <p
+                            className="max-w-[12rem] truncate text-sm text-slate-500"
+                            title={candidate.email}
+                          >
 
                             {candidate.email}
 
@@ -702,7 +715,7 @@ Gérez vos candidats présélectionnés, planifiez des entretiens et finalisez v
 
                     {/* Position */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       {candidate.position}
 
@@ -710,7 +723,7 @@ Gérez vos candidats présélectionnés, planifiez des entretiens et finalisez v
 
                     {/* Experience */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       {candidate.experience} ans
 
@@ -718,7 +731,7 @@ Gérez vos candidats présélectionnés, planifiez des entretiens et finalisez v
 
                     {/* AI Score */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       <div className="flex items-center gap-3">
 
@@ -745,7 +758,7 @@ Gérez vos candidats présélectionnés, planifiez des entretiens et finalisez v
 
                     {/* Status */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       {candidate.status ===
                         "pending" && (
@@ -795,7 +808,7 @@ Gérez vos candidats présélectionnés, planifiez des entretiens et finalisez v
 
                     {/* Actions */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       <div className="flex justify-end gap-2 flex-wrap">
 

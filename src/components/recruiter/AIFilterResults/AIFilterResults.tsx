@@ -482,8 +482,13 @@ const AIFilterResults: React.FC<Props> = ({
       {/* DESKTOP TABLE                                                  */}
       {/* =============================================================== */}
 
+      {/* overflow-x-auto below, not overflow-hidden. The table is `w-full`
+          but its columns have a natural minimum width that long names and
+          long e-mail addresses push past the container, and the rounded
+          corners were clipping the right-hand columns — the ones with the
+          buttons — with no way to scroll to them. Same fix as QuizResults. */}
       {!loading && visibleCandidates.length > 0 && (
-        <div className="hidden xl:block overflow-hidden rounded-3xl border bg-white shadow-sm">
+        <div className="hidden xl:block overflow-x-auto rounded-3xl border bg-white shadow-sm">
 
           <table className="w-full">
 
@@ -491,27 +496,27 @@ const AIFilterResults: React.FC<Props> = ({
 
               <tr className="text-left text-sm font-bold text-slate-700">
 
-                <th className="px-6 py-5">
+                <th className="px-4 py-5">
                   Candidat
                 </th>
 
-                <th className="px-6 py-5">
+                <th className="px-4 py-5">
                   Match
                 </th>
 
-                <th className="px-6 py-5">
+                <th className="px-4 py-5">
                   Expérience
                 </th>
 
-                <th className="px-6 py-5">
+                <th className="px-4 py-5">
                   Localisation
                 </th>
 
-                <th className="px-6 py-5">
+                <th className="px-4 py-5">
                   Catégorie
                 </th>
 
-                <th className="px-6 py-5 text-center">
+                <th className="px-4 py-5 text-center">
                   Actions
                 </th>
 
@@ -531,7 +536,7 @@ const AIFilterResults: React.FC<Props> = ({
 
                     <tr className="border-t hover:bg-slate-50 transition">
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         <div>
 
@@ -547,7 +552,7 @@ const AIFilterResults: React.FC<Props> = ({
 
                       </td>
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         <div className="flex items-center gap-3">
 
@@ -578,7 +583,7 @@ const AIFilterResults: React.FC<Props> = ({
 
                       </td>
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         <div className="flex items-center gap-2">
 
@@ -590,7 +595,7 @@ const AIFilterResults: React.FC<Props> = ({
 
                       </td>
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         <div className="flex items-center gap-2">
 
@@ -602,7 +607,7 @@ const AIFilterResults: React.FC<Props> = ({
 
                       </td>
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         <span className="rounded-full bg-indigo-100 px-3 py-1 text-xs font-bold text-indigo-700">
 
@@ -612,7 +617,7 @@ const AIFilterResults: React.FC<Props> = ({
 
                       </td>
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         <div className="flex justify-center gap-2">
 

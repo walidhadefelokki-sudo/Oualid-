@@ -599,7 +599,13 @@ Essayez de modifier vos filtres.
           {/* DESKTOP TABLE                                               */}
           {/* =========================================================== */}
 
-          <div className="hidden xl:block overflow-hidden rounded-3xl border bg-white">
+          {/* overflow-x-auto, not overflow-hidden. The table is `w-full` but its
+              columns have a natural minimum width that long names and long
+              e-mail addresses push past the container, and the rounded corners
+              were clipping the right-hand columns — Statut and Actions — with
+              no way to scroll to them. See QuizResults for the same fix. */}
+
+          <div className="hidden xl:block overflow-x-auto rounded-3xl border bg-white">
 
             <table className="w-full">
 
@@ -607,43 +613,43 @@ Essayez de modifier vos filtres.
 
                 <tr>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Candidat
 
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Poste
 
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Score de présentation
 
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Communication
 
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Confiance
 
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
 
                     Durée
 
                   </th>
 
-                  <th className="px-6 py-5 text-right text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-right text-xs font-black uppercase tracking-widest">
 
                     Action
 
@@ -677,7 +683,7 @@ Essayez de modifier vos filtres.
 
                     {/* Candidate */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       <div className="flex items-center gap-4">
 
@@ -699,7 +705,14 @@ Essayez de modifier vos filtres.
 
                           </p>
 
-                          <p className="text-sm text-slate-500">
+                          {/* An address like nadinekindacool669@gmail.com has no
+                              spaces to wrap at, so one of them sets the width
+                              of the whole column and squeezes the rest of the
+                              table. Truncated here, in full in the tooltip. */}
+                          <p
+                            className="max-w-[12rem] truncate text-sm text-slate-500"
+                            title={candidate.email}
+                          >
 
                             {candidate.email}
 
@@ -713,7 +726,7 @@ Essayez de modifier vos filtres.
 
                     {/* Position */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       {candidate.position}
 
@@ -721,7 +734,7 @@ Essayez de modifier vos filtres.
 
                     {/* Presentation Score */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       <div className="flex items-center gap-3">
 
@@ -754,7 +767,7 @@ Essayez de modifier vos filtres.
 
                     {/* Communication */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       {candidate.communication}%
 
@@ -762,7 +775,7 @@ Essayez de modifier vos filtres.
 
                     {/* Confidence */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       {candidate.confidence}%
 
@@ -770,7 +783,7 @@ Essayez de modifier vos filtres.
 
                     {/* Duration */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       <div className="flex items-center gap-2">
 
@@ -784,7 +797,7 @@ Essayez de modifier vos filtres.
 
                     {/* Action */}
 
-                    <td className="px-6 py-5">
+                    <td className="px-4 py-5">
 
                       <div className="flex justify-end">
 

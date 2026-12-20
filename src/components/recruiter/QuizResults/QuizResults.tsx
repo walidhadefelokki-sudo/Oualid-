@@ -588,7 +588,14 @@ Consultez les résultats d'évaluation, les classements et les performances des 
           {/* DESKTOP TABLE                                               */}
           {/* =========================================================== */}
 
-          <div className="hidden xl:block overflow-hidden rounded-3xl border bg-white">
+          {/* overflow-x-auto, not overflow-hidden.
+              The table is `w-full` but its columns have a natural minimum
+              width that a long name and a long e-mail address push past the
+              container. With the corners rounded by overflow-hidden, the last
+              column — the only one with a button in it — was cut off and
+              could not be reached at all. Scrolling keeps the rounded corners
+              and keeps "Voir les détails" clickable at any width. */}
+          <div className="hidden xl:block overflow-x-auto rounded-3xl border bg-white">
 
             <table className="w-full">
 
@@ -596,31 +603,31 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                 <tr>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
                     Candidat
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
                     Poste
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
                     Score du quiz
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
                     Questions
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
                     Durée
                   </th>
 
-                  <th className="px-6 py-5 text-left text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-left text-xs font-black uppercase tracking-widest">
                     Classement
                   </th>
 
-                  <th className="px-6 py-5 text-right text-xs font-black uppercase tracking-widest">
+                  <th className="px-4 py-5 text-right text-xs font-black uppercase tracking-widest">
                     Action
                   </th>
 
@@ -656,7 +663,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                       {/* Candidate */}
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         <div className="flex items-center gap-4">
 
@@ -681,7 +688,14 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                             </p>
 
-                            <p className="text-sm text-slate-500">
+                            {/* An address like belhattabhadjer660@gmail.com has
+                                no spaces to wrap at, so it sets the width of
+                                the whole column. Truncated here and kept in
+                                full in the tooltip. */}
+                            <p
+                              className="max-w-[12rem] truncate text-sm text-slate-500"
+                              title={candidate.email}
+                            >
 
                               {candidate.email}
 
@@ -695,7 +709,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                       {/* Position */}
 
-                      <td className="px-6 py-5 font-medium">
+                      <td className="px-4 py-5 font-medium">
 
                         {candidate.position}
 
@@ -703,11 +717,11 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                       {/* Quiz Score */}
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         <div className="flex items-center gap-3">
 
-                          <div className="h-2 w-24 overflow-hidden rounded-full bg-slate-200">
+                          <div className="h-2 w-20 overflow-hidden rounded-full bg-slate-200">
 
                             <div
                               className={`h-full rounded-full ${
@@ -736,7 +750,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                       {/* Questions */}
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         {candidate.questionsAnswered}
                         /
@@ -746,7 +760,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                       {/* Duration */}
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         {candidate.duration == null ? '—' : `${candidate.duration} min`}
 
@@ -754,7 +768,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                       {/* Ranking */}
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         {index === 0 && (
                           <span className="inline-flex items-center gap-2 rounded-full bg-yellow-100 px-4 py-2 text-xs font-black text-yellow-700">
@@ -792,7 +806,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                       {/* Action */}
 
-                      <td className="px-6 py-5">
+                      <td className="px-4 py-5">
 
                         <div className="flex justify-end">
 
@@ -804,7 +818,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
                               )
                             }
 
-                            className="rounded-xl bg-slate-900 px-5 py-2.5 font-bold text-white transition hover:bg-blue-700"
+                            className="rounded-xl bg-slate-900 px-4 py-2.5 font-bold text-white transition hover:bg-blue-700"
 
                           >
 

@@ -1463,7 +1463,7 @@ export default function App() {
                   <UserIcon size={24} />
                 </div>
                 <h3 className="text-2xl font-display font-black text-white mb-2 uppercase tracking-tight">
-                  {language === 'fr' ? "Trouvez un emploi" : "ابحث عن وظيفة"}
+                  {language === 'fr' ? "Je suis un employé" : "ابحث عن وظيفة"}
                 </h3>
                 <p className="text-white/60 text-sm font-medium leading-relaxed max-w-[280px]">
                   {language === 'fr' ? "Trouvez les meilleures opportunités en Algérie." : "ابحث عن أفضل الفرص في الجزائر."}
@@ -1491,7 +1491,7 @@ export default function App() {
                   <Building2 size={24} />
                 </div>
                 <h3 className="text-2xl font-display font-black text-white mb-2 uppercase tracking-tight">
-                  {language === 'fr' ? "Trouvez des talents" : "ابحث عن مواهب"}
+                  {language === 'fr' ? "Je suis une entreprise" : "ابحث عن مواهب"}
                 </h3>
                 <p className="text-white/60 text-sm font-medium leading-relaxed max-w-[280px]">
                   {language === 'fr' ? "Publiez vos offres et trouvez les meilleurs talents." : "انشر عروضك وابحث عن أفضل المواهب."}

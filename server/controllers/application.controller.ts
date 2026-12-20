@@ -17,6 +17,7 @@ import {
 import { searchCvDirectory } from "../services/cvDirectory.service";
 import { companyMemberUserIds, recruiterTeamIds } from "../utils/companyScope";
 import { getRecruiterPlan } from "../middleware/tier.middleware";
+import { parseInterviewSlot, InterviewSlotError } from "../utils/interviewSlot";
 
 export const applyToJob = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -425,7 +426,7 @@ const DECISION_STATUSES: ApplicationStatus[] = ["ACCEPTED", "REJECTED"];
 export const updateApplicationStatus = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
-    const { status, rejectionReason } = req.body;
+    const { status, rejectionReason, interview } = req.body;
 
     if (!SETTABLE_STATUSES.includes(status)) {
       return next(
@@ -434,6 +435,27 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
           400
         )
       );
+    }
+
+    /* Accepting a candidate books the interview, so the time comes with the
+     * decision rather than after it.
+     *
+     * Required, not optional: the acceptance e-mail tells the candidate when
+     * to turn up, and an acceptance with no time produces a message that
+     * raises a question instead of answering it. Validated here, before the
+     * row is read, so a bad time costs nothing and says what was wrong.
+     */
+    let slot: ReturnType<typeof parseInterviewSlot> | null = null;
+
+    if (status === "ACCEPTED") {
+      try {
+        slot = parseInterviewSlot(interview);
+      } catch (err) {
+        if (err instanceof InterviewSlotError) {
+          return next(new AppError(err.message, 400));
+        }
+        throw err;
+      }
     }
 
     const application = await prisma.application.findUnique({
@@ -452,6 +474,13 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
         /* The candidate's own address and name, to write to them. Selected
          * rather than the whole User row: this handler has no business with
          * the password hash, and `user: true` would fetch it. */
+        /* The interview already in the diary, to tell a reschedule from a
+         * second click on the same button. */
+        interviews: {
+          where: { status: "SCHEDULED" },
+          orderBy: { scheduledAt: "desc" },
+          take: 1,
+        },
         candidate: {
           select: {
             userId: true,
@@ -495,7 +524,24 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
      */
     const isDecision = DECISION_STATUSES.includes(status);
     const alreadyTold = application.decisionEmailFor === status;
-    const shouldNotify = isDecision && !alreadyTold;
+
+    /* A moved interview is news of its own.
+     *
+     * Without this, a recruiter who accepts and then changes the time leaves
+     * the candidate holding the first date — the duplicate guard would see
+     * "already told about ACCEPTED" and stay quiet, and the person would
+     * arrive on the wrong morning. Only an actual change re-notifies, so
+     * clicking the same button twice still sends one e-mail.
+     */
+    const bookedInterview = application.interviews[0] ?? null;
+
+    const interviewMoved = Boolean(
+      slot &&
+        bookedInterview &&
+        bookedInterview.scheduledAt.getTime() !== slot.scheduledAt.getTime()
+    );
+
+    const shouldNotify = isDecision && (!alreadyTold || interviewMoved);
 
     /* The reason the employer gives, kept internal.
      *
@@ -538,6 +584,29 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
             : {}),
         },
       });
+
+      /* The interview belongs to the decision, so it is written with it.
+       *
+       * Replaced rather than appended: this application has one interview in
+       * the diary at a time, and a recruiter who changes the time means to
+       * move it, not to book a second one. A COMPLETED or CANCELLED
+       * interview is left alone — that is history, not a plan. */
+      if (status === "ACCEPTED" && slot) {
+        await tx.interview.deleteMany({
+          where: { applicationId: id, status: "SCHEDULED" },
+        });
+
+        await tx.interview.create({
+          data: {
+            applicationId: id,
+            scheduledAt: slot.scheduledAt,
+            durationMinutes: slot.durationMinutes,
+            meetingUrl: slot.meetingUrl,
+            notes: slot.notes,
+            status: "SCHEDULED",
+          },
+        });
+      }
 
       return updated;
     });
@@ -583,6 +652,8 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
          * server can only pass SPF and DKIM for its own domain; see
          * ApplicationDecisionDetails.replyTo. */
         replyTo: application.job.recruiter?.user?.email ?? null,
+        // Only on an acceptance; a refusal has no interview to announce.
+        interview: slot,
       };
 
       let sent = false;
@@ -713,6 +784,65 @@ export const getCvDirectory = async (req: Request, res: Response, next: NextFunc
       results: result.candidates.length,
       data: result,
     });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Recruiter: every interview this company has in the diary.
+ *
+ * Company-wide, not per-recruiter: a colleague covering for whoever booked
+ * it still needs to know the office has someone coming in on Tuesday. The
+ * scoping goes through recruiterTeamIds for that reason, which is also what
+ * keeps one company out of another's calendar — nothing in the request says
+ * whose interviews to return.
+ *
+ * Past interviews are included. A calendar that forgets yesterday is no use
+ * for "who did we see last week", and there are not enough of these for the
+ * volume to matter.
+ */
+export const getRecruiterInterviews = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const teamIds = await recruiterTeamIds(req.user!.id);
+
+    const interviews = await prisma.interview.findMany({
+      where: {
+        application: {
+          recruiterId: req.user!.role === "ADMIN" ? undefined : { in: teamIds },
+        },
+      },
+      /* Selected, not included. The candidate's name and the offer's title
+       * are what a calendar shows; the password hash that `user: true` would
+       * bring along is not. */
+      select: {
+        id: true,
+        scheduledAt: true,
+        durationMinutes: true,
+        meetingUrl: true,
+        notes: true,
+        status: true,
+        createdAt: true,
+        application: {
+          select: {
+            id: true,
+            status: true,
+            job: { select: { id: true, title: true } },
+            candidate: {
+              select: {
+                id: true,
+                user: {
+                  select: { firstName: true, lastName: true, email: true },
+                },
+              },
+            },
+          },
+        },
+      },
+      orderBy: { scheduledAt: "asc" },
+    });
+
+    res.status(200).json({ status: "success", data: { interviews } });
   } catch (err) {
     next(err);
   }

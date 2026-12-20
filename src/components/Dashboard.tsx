@@ -14,6 +14,7 @@ import RecruiterPlanCard, {
 } from "../constants/recruiterPlans";
 import QuizResults from "./recruiter/QuizResults";
 import QuizAnswersModal from "./recruiter/QuizAnswersModal";
+import InterviewsCalendar from "./recruiter/InterviewsCalendar";
 import type { QuizCandidate } from "./recruiter/QuizResults/QuizResults";
 import quizService from "../services/quiz.service";
 import OralPresentationResults from "./recruiter/OralPresentationResults";
@@ -110,6 +111,7 @@ import { AlertCircle,
   Crown,
   Pencil,
   Upload,
+  CalendarDays,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import Logo from './Logo';
@@ -1031,15 +1033,88 @@ const [candidateQuizAnswers, setCandidateQuizAnswers] =
   const [decisionReason, setDecisionReason] = useState('');
   const [decisionSaving, setDecisionSaving] = useState(false);
 
+  /* The interview booked with an acceptance.
+   *
+   * Held as the two halves the inputs produce — a <input type="date"> and a
+   * <input type="time"> — and only joined into an instant when the form is
+   * sent. One datetime-local input would be fewer fields and a worse one:
+   * its rendering and its keyboard vary wildly between browsers, and this is
+   * a date somebody has to get right.
+   */
+  const [interviewDate, setInterviewDate] = useState('');
+  const [interviewTime, setInterviewTime] = useState('');
+  const [interviewDuration, setInterviewDuration] = useState('60');
+  const [interviewLink, setInterviewLink] = useState('');
+  const [interviewNotes, setInterviewNotes] = useState('');
+  const [interviewError, setInterviewError] = useState<string | null>(null);
+
   const openDecision = (candidate: any, kind: 'ACCEPTED' | 'REJECTED') => {
     if (!candidate?.id) return;
     setDecisionReason('');
+    setInterviewDate('');
+    setInterviewTime('');
+    setInterviewDuration('60');
+    setInterviewLink('');
+    setInterviewNotes('');
+    setInterviewError(null);
     setDecision({ candidate, kind });
   };
 
   const confirmDecision = async () => {
     if (!decision || decisionSaving) return;
 
+    /* The interview is required to accept, and the check is here as well as
+     * on the server so the recruiter is told before a request is made.
+     *
+     * new Date(`${date}T${time}`) is read in the browser's own timezone,
+     * which is the one the recruiter typed the time in, and toISOString then
+     * turns it into the instant the server stores. A recruiter in Algiers
+     * typing 10:00 sends 09:00Z, and the candidate is told 10:00. */
+    let booking: { scheduledAt: string; durationMinutes: number | null; meetingUrl: string | null; notes: string | null } | undefined;
+
+    if (decision.kind === 'ACCEPTED') {
+      if (!interviewDate || !interviewTime) {
+        setInterviewError(
+          lt(
+            'Choose the interview date and time.',
+            "Choisissez la date et l'heure de l'entretien.",
+            'اختر تاريخ ووقت المقابلة.'
+          )
+        );
+        return;
+      }
+
+      const at = new Date(`${interviewDate}T${interviewTime}`);
+
+      if (Number.isNaN(at.getTime())) {
+        setInterviewError(
+          lt('That date is not valid.', "Cette date n'est pas valide.", 'هذا التاريخ غير صالح.')
+        );
+        return;
+      }
+
+      if (at.getTime() < Date.now()) {
+        setInterviewError(
+          lt(
+            'The interview must be in the future.',
+            "L'entretien doit être dans le futur.",
+            'يجب أن تكون المقابلة في المستقبل.'
+          )
+        );
+        return;
+      }
+
+      const minutes = Number(interviewDuration);
+
+      booking = {
+        scheduledAt: at.toISOString(),
+        durationMinutes: Number.isFinite(minutes) && minutes > 0 ? minutes : null,
+        meetingUrl: interviewLink.trim() || null,
+        notes: interviewNotes.trim() || null,
+      };
+    }
+
+    setInterviewError(null);
     setDecisionSaving(true);
     try {
       const result = await applicationService.updateStatus(
@@ -1048,7 +1123,8 @@ const [candidateQuizAnswers, setCandidateQuizAnswers] =
         // Only ever with a refusal. The field is internal either way, but
         // sending it alongside an acceptance would store a "reason" for a
         // decision that has none.
-        decision.kind === 'REJECTED' ? decisionReason : undefined
+        decision.kind === 'REJECTED' ? decisionReason : undefined,
+        booking
       );
 
       await loadCandidates();
@@ -1073,9 +1149,9 @@ const [candidateQuizAnswers, setCandidateQuizAnswers] =
       } else if (decision.kind === 'ACCEPTED') {
         showToast(
           lt(
-            'Candidate accepted and notified by e-mail.',
-            'Candidature retenue. Le candidat a été informé par e-mail.',
-            'تم قبول الترشح وإبلاغ المرشح بالبريد الإلكتروني.'
+            'Candidate accepted. The interview was sent by e-mail.',
+            "Candidature retenue. L'entretien a été transmis par e-mail.",
+            'تم قبول الترشح وإرسال موعد المقابلة بالبريد الإلكتروني.'
           )
         );
       } else {
@@ -1292,7 +1368,7 @@ const [candidateQuizAnswers, setCandidateQuizAnswers] =
 
     const allowed =
       user?.role === 'employer'
-        ? ['employer-dashboard', 'post-job', 'manage-jobs', 'candidates', 'subscription', 'profile']
+        ? ['employer-dashboard', 'post-job', 'manage-jobs', 'candidates', 'interviews', 'subscription', 'profile']
         /* ai-quiz is here so a candidate turned away from an offer for not
            having sat the quiz can be sent straight to it. The landing page
            has no quiz of its own, so without this the refusal was an
@@ -1771,6 +1847,15 @@ const [candidateQuizAnswers, setCandidateQuizAnswers] =
             label="Candidatures"
             active={activeTab === 'candidates'}
             onClick={() => setActiveTab('candidates')}
+          />
+
+          {/* Every plan. An interview is booked by accepting a candidate,
+              which is part of managing applications and is free. */}
+          <SidebarItem
+            icon={CalendarDays}
+            label="Entretiens"
+            active={activeTab === 'interviews'}
+            onClick={() => setActiveTab('interviews')}
           />
 
           {/* ====================== */}
@@ -4728,6 +4813,12 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
               </div>
             </div>
           );
+          case 'interviews':
+            /* No tier guard: booking an interview is part of managing
+               applications, which every plan can do, and the endpoint behind
+               this is open to every recruiter for the same reason. */
+            return <InterviewsCalendar isRTL={isRTL} lt={lt} />;
+
           case 'candidates':
   return (
     <CandidatesSection
@@ -8756,6 +8847,12 @@ handleAccept={handleAccept}
                     active={activeTab === 'candidates'} 
                     onClick={() => { setActiveTab('candidates'); setIsSidebarOpen(false); }} 
                   />
+                  <SidebarItem
+                    icon={CalendarDays}
+                    label={lt('Interviews', 'Entretiens', 'المقابلات')}
+                    active={activeTab === 'interviews'}
+                    onClick={() => { setActiveTab('interviews'); setIsSidebarOpen(false); }}
+                  />
                   {/* Shown to every plan, locked below Annonces — the same
                       treatment the Corporate entries below already had.
                       Hiding it meant a free account could not see that AI
@@ -8943,6 +9040,12 @@ handleAccept={handleAccept}
                 label={t('candidates')} 
                 active={activeTab === 'candidates'} 
                 onClick={() => setActiveTab('candidates')} 
+              />
+              <SidebarItem
+                icon={CalendarDays}
+                label={lt('Interviews', 'Entretiens', 'المقابلات')}
+                active={activeTab === 'interviews'}
+                onClick={() => setActiveTab('interviews')}
               />
               {/* Shown to every plan, locked below Annonces. */}
               <SidebarItem
@@ -9750,9 +9853,9 @@ handleAccept={handleAccept}
               <p className="text-sm text-gray-500 font-medium leading-relaxed mb-2">
                 {decision.kind === 'ACCEPTED'
                   ? lt(
-                      `${decision.candidate?.name} will be e-mailed to say their application was retained and that you wish to continue the process.`,
-                      `${decision.candidate?.name} recevra un e-mail l'informant que sa candidature a été retenue et que vous souhaitez poursuivre le processus.`,
-                      `سيتلقى ${decision.candidate?.name} بريدًا إلكترونيًا يُعلمه بقبول ترشحه ورغبتكم في مواصلة المسار.`
+                      `${decision.candidate?.name} will be e-mailed the interview date and time below, under your company's name.`,
+                      `${decision.candidate?.name} recevra un e-mail, au nom de votre entreprise, indiquant la date et l'heure de l'entretien ci-dessous.`,
+                      `سيتلقى ${decision.candidate?.name} بريدًا إلكترونيًا باسم شركتكم يتضمن تاريخ ووقت المقابلة أدناه.`
                     )
                   : lt(
                       `${decision.candidate?.name} will be e-mailed a courteous rejection. No reason, score or analysis is included.`,
@@ -9767,6 +9870,98 @@ handleAccept={handleAccept}
                   'يُرسَل البريد مرة واحدة فقط. تكرار العملية لا يعيد إرساله.'
                 )}
               </p>
+
+              {/* Booking the interview is part of accepting, not a step after
+                  it: the e-mail the candidate is about to receive tells them
+                  when to come in, so the time has to exist before it is sent.
+                  The date and the hour are required; the rest is not. */}
+              {decision.kind === 'ACCEPTED' && (
+                <div className="mb-8 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-[#173E7D] uppercase tracking-widest">
+                        {lt('Interview date', "Date de l'entretien", 'تاريخ المقابلة')}
+                      </label>
+                      <input
+                        type="date"
+                        value={interviewDate}
+                        // Yesterday cannot be picked in the first place; the
+                        // server checks again, because a disabled day in a
+                        // date picker is not a rule.
+                        min={new Date().toISOString().slice(0, 10)}
+                        onChange={(e) => { setInterviewDate(e.target.value); setInterviewError(null); }}
+                        className="w-full px-5 py-3.5 rounded-2xl border border-gray-100 bg-gray-50/50 text-sm font-medium outline-none focus:border-[#173E7D] transition-colors"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-[#173E7D] uppercase tracking-widest">
+                        {lt('Time', 'Heure', 'الوقت')}
+                      </label>
+                      <input
+                        type="time"
+                        value={interviewTime}
+                        onChange={(e) => { setInterviewTime(e.target.value); setInterviewError(null); }}
+                        className="w-full px-5 py-3.5 rounded-2xl border border-gray-100 bg-gray-50/50 text-sm font-medium outline-none focus:border-[#173E7D] transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-[#173E7D] uppercase tracking-widest">
+                        {lt('Duration (minutes)', 'Durée (minutes)', 'المدة (دقائق)')}
+                      </label>
+                      <input
+                        type="number"
+                        min={5}
+                        max={480}
+                        step={5}
+                        value={interviewDuration}
+                        onChange={(e) => setInterviewDuration(e.target.value)}
+                        className="w-full px-5 py-3.5 rounded-2xl border border-gray-100 bg-gray-50/50 text-sm font-medium outline-none focus:border-[#173E7D] transition-colors"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label className="text-[10px] font-black text-[#173E7D] uppercase tracking-widest">
+                        {lt('Video link (optional)', 'Lien visio (facultatif)', 'رابط الاجتماع (اختياري)')}
+                      </label>
+                      <input
+                        type="url"
+                        dir="ltr"
+                        value={interviewLink}
+                        onChange={(e) => { setInterviewLink(e.target.value); setInterviewError(null); }}
+                        placeholder="https://…"
+                        className="w-full px-5 py-3.5 rounded-2xl border border-gray-100 bg-gray-50/50 text-sm font-medium outline-none focus:border-[#173E7D] transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-black text-[#173E7D] uppercase tracking-widest">
+                      {lt('Practical details (optional)', 'Informations pratiques (facultatif)', 'معلومات عملية (اختياري)')}
+                    </label>
+                    <textarea
+                      value={interviewNotes}
+                      onChange={(e) => setInterviewNotes(e.target.value)}
+                      rows={2}
+                      dir="auto"
+                      maxLength={1000}
+                      placeholder={lt(
+                        'Address, floor, what to bring. Sent to the candidate.',
+                        'Adresse, étage, documents à apporter. Transmis au candidat.',
+                        'العنوان، الطابق، الوثائق المطلوبة. يُرسل إلى المرشح.'
+                      )}
+                      className="w-full px-5 py-3.5 rounded-2xl border border-gray-100 bg-gray-50/50 text-sm font-medium outline-none focus:border-[#173E7D] transition-colors resize-none"
+                    />
+                  </div>
+
+                  {interviewError && (
+                    <p dir="auto" className="text-sm font-bold text-red-600">
+                      {interviewError}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {decision.kind === 'REJECTED' && (
                 <div className="mb-8 space-y-2">

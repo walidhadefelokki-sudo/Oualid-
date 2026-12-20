@@ -478,6 +478,92 @@ var AppError = class extends Error {
 
 // server/utils/email.ts
 import { Resend } from "resend";
+
+// server/utils/interviewSlot.ts
+var SAFE_MEETING_URL = /^https?:\/\/[^\s<>"']+$/i;
+var MIN_DURATION = 5;
+var MAX_DURATION = 480;
+var MAX_NOTES = 1e3;
+var MAX_AHEAD_MS = 1e3 * 60 * 60 * 24 * 365 * 2;
+var PAST_GRACE_MS = 1e3 * 60;
+var InterviewSlotError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "InterviewSlotError";
+  }
+};
+var parseInterviewSlot = (value) => {
+  if (!value || typeof value !== "object") {
+    throw new InterviewSlotError(
+      "Veuillez choisir la date et l'heure de l'entretien."
+    );
+  }
+  const input = value;
+  if (typeof input.scheduledAt !== "string" || !input.scheduledAt.trim()) {
+    throw new InterviewSlotError(
+      "Veuillez choisir la date et l'heure de l'entretien."
+    );
+  }
+  const scheduledAt = new Date(input.scheduledAt);
+  if (Number.isNaN(scheduledAt.getTime())) {
+    throw new InterviewSlotError("La date de l'entretien est invalide.");
+  }
+  const now = Date.now();
+  if (scheduledAt.getTime() < now - PAST_GRACE_MS) {
+    throw new InterviewSlotError(
+      "La date de l'entretien doit \xEAtre dans le futur."
+    );
+  }
+  if (scheduledAt.getTime() > now + MAX_AHEAD_MS) {
+    throw new InterviewSlotError(
+      "La date de l'entretien est trop \xE9loign\xE9e (deux ans au maximum)."
+    );
+  }
+  let durationMinutes = null;
+  if (input.durationMinutes !== void 0 && input.durationMinutes !== null && input.durationMinutes !== "") {
+    const raw = Number(input.durationMinutes);
+    if (!Number.isFinite(raw) || !Number.isInteger(raw)) {
+      throw new InterviewSlotError("La dur\xE9e doit \xEAtre un nombre de minutes.");
+    }
+    if (raw < MIN_DURATION || raw > MAX_DURATION) {
+      throw new InterviewSlotError(
+        `La dur\xE9e doit \xEAtre comprise entre ${MIN_DURATION} et ${MAX_DURATION} minutes.`
+      );
+    }
+    durationMinutes = raw;
+  }
+  let meetingUrl = null;
+  if (typeof input.meetingUrl === "string" && input.meetingUrl.trim()) {
+    const trimmed = input.meetingUrl.trim();
+    if (!SAFE_MEETING_URL.test(trimmed) || trimmed.length > 2e3) {
+      throw new InterviewSlotError(
+        "Le lien de l'entretien doit commencer par http:// ou https://."
+      );
+    }
+    meetingUrl = trimmed;
+  }
+  let notes = null;
+  if (typeof input.notes === "string" && input.notes.trim()) {
+    notes = input.notes.trim().slice(0, MAX_NOTES);
+  }
+  return { scheduledAt, durationMinutes, meetingUrl, notes };
+};
+var formatInterviewMoment = (date2) => ({
+  date: new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "Africa/Algiers",
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric"
+  }).format(date2),
+  time: new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "Africa/Algiers",
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(date2)
+});
+
+// server/utils/email.ts
 import nodemailer from "nodemailer";
 import dotenv2 from "dotenv";
 dotenv2.config();
@@ -1025,18 +1111,26 @@ var sendApplicationAcceptedEmail = async (email, details) => {
   const greeting = details.firstName?.trim() ? escapeForEmail(details.firstName.trim()) : "et f\xE9licitations";
   const jobTitle = escapeForEmail(details.jobTitle);
   const company = escapeForEmail(details.company);
+  const slot = details.interview ? formatInterviewMoment(new Date(details.interview.scheduledAt)) : null;
+  const duration = details.interview?.durationMinutes ? `${details.interview.durationMinutes} minutes` : null;
   const body = `
     ${paragraph(`Bonjour <strong>${greeting}</strong>,`)}
     ${paragraph(
     `Nous avons le plaisir de vous informer que votre candidature pour le poste <strong>${jobTitle}</strong> aupr&egrave;s de <strong>${company}</strong> a &eacute;t&eacute; retenue.`
   )}
     ${paragraph(
-    `L'entreprise souhaite poursuivre le processus de recrutement avec vous.`
+    slot ? `<strong>${company}</strong> vous convie &agrave; un entretien le <strong>${escapeForEmail(slot.date)}</strong> &agrave; <strong>${escapeForEmail(slot.time)}</strong>.` : `L'entreprise souhaite poursuivre le processus de recrutement avec vous.`
   )}
 
     ${detailBlock(
-    detailRow("&#128204;", "Poste", jobTitle) + detailRow("&#127970;", "Entreprise", company) + detailRow("&#9989;", "Statut", "Candidature retenue")
+    detailRow("&#128204;", "Poste", jobTitle) + detailRow("&#127970;", "Entreprise", company) + (slot ? detailRow("&#128197;", "Date", escapeForEmail(slot.date)) : "") + (slot ? detailRow("&#128336;", "Heure", escapeForEmail(slot.time)) : "") + (duration ? detailRow("&#9203;", "Dur&eacute;e", escapeForEmail(duration)) : "") + detailRow("&#9989;", "Statut", slot ? "Entretien programm&eacute;" : "Candidature retenue")
   )}
+
+    ${details.interview?.notes ? paragraph(
+    `<strong>Informations pratiques :</strong><br>${escapeForEmail(details.interview.notes).replace(/\n/g, "<br>")}`
+  ) : ""}
+
+    ${details.interview?.meetingUrl ? button(details.interview.meetingUrl, "Rejoindre l'entretien") : ""}
 
     ${paragraph(
     `Nous vous invitons &agrave; consulter votre espace candidat pour suivre les prochaines &eacute;tapes et prendre connaissance des &eacute;ventuelles informations compl&eacute;mentaires.`
@@ -1053,7 +1147,9 @@ var sendApplicationAcceptedEmail = async (email, details) => {
     "",
     `Nous avons le plaisir de vous informer que votre candidature pour le poste ${details.jobTitle} aupr\xE8s de ${details.company} a \xE9t\xE9 retenue.`,
     "",
-    "L'entreprise souhaite poursuivre le processus de recrutement avec vous.",
+    slot ? `${details.company} vous convie \xE0 un entretien le ${slot.date} \xE0 ${slot.time}${duration ? ` (${duration})` : ""}.` : "L'entreprise souhaite poursuivre le processus de recrutement avec vous.",
+    ...details.interview?.notes ? ["", `Informations pratiques : ${details.interview.notes}`] : [],
+    ...details.interview?.meetingUrl ? ["", `Lien de l'entretien : ${details.interview.meetingUrl}`] : [],
     "",
     "Nous vous invitons \xE0 consulter votre espace candidat pour suivre les prochaines \xE9tapes et prendre connaissance des \xE9ventuelles informations compl\xE9mentaires.",
     APP_URL,
@@ -10842,7 +10938,7 @@ var DECISION_STATUSES = ["ACCEPTED", "REJECTED"];
 var updateApplicationStatus = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { status, rejectionReason } = req.body;
+    const { status, rejectionReason, interview } = req.body;
     if (!SETTABLE_STATUSES.includes(status)) {
       return next(
         new AppError(
@@ -10850,6 +10946,17 @@ var updateApplicationStatus = async (req, res, next) => {
           400
         )
       );
+    }
+    let slot = null;
+    if (status === "ACCEPTED") {
+      try {
+        slot = parseInterviewSlot(interview);
+      } catch (err) {
+        if (err instanceof InterviewSlotError) {
+          return next(new AppError(err.message, 400));
+        }
+        throw err;
+      }
     }
     const application = await prisma_default.application.findUnique({
       where: { id },
@@ -10867,6 +10974,13 @@ var updateApplicationStatus = async (req, res, next) => {
         /* The candidate's own address and name, to write to them. Selected
          * rather than the whole User row: this handler has no business with
          * the password hash, and `user: true` would fetch it. */
+        /* The interview already in the diary, to tell a reschedule from a
+         * second click on the same button. */
+        interviews: {
+          where: { status: "SCHEDULED" },
+          orderBy: { scheduledAt: "desc" },
+          take: 1
+        },
         candidate: {
           select: {
             userId: true,
@@ -10889,7 +11003,11 @@ var updateApplicationStatus = async (req, res, next) => {
     }
     const isDecision = DECISION_STATUSES.includes(status);
     const alreadyTold = application.decisionEmailFor === status;
-    const shouldNotify = isDecision && !alreadyTold;
+    const bookedInterview = application.interviews[0] ?? null;
+    const interviewMoved = Boolean(
+      slot && bookedInterview && bookedInterview.scheduledAt.getTime() !== slot.scheduledAt.getTime()
+    );
+    const shouldNotify = isDecision && (!alreadyTold || interviewMoved);
     const reason = typeof rejectionReason === "string" ? rejectionReason.trim().slice(0, 2e3) : void 0;
     const updatedApplication = await prisma_default.$transaction(async (tx) => {
       const updated = await tx.application.update({
@@ -10909,6 +11027,21 @@ var updateApplicationStatus = async (req, res, next) => {
           } : {}
         }
       });
+      if (status === "ACCEPTED" && slot) {
+        await tx.interview.deleteMany({
+          where: { applicationId: id, status: "SCHEDULED" }
+        });
+        await tx.interview.create({
+          data: {
+            applicationId: id,
+            scheduledAt: slot.scheduledAt,
+            durationMinutes: slot.durationMinutes,
+            meetingUrl: slot.meetingUrl,
+            notes: slot.notes,
+            status: "SCHEDULED"
+          }
+        });
+      }
       return updated;
     });
     if (application.status !== updatedApplication.status) {
@@ -10930,7 +11063,9 @@ var updateApplicationStatus = async (req, res, next) => {
          * land here. The From address stays the platform's because this
          * server can only pass SPF and DKIM for its own domain; see
          * ApplicationDecisionDetails.replyTo. */
-        replyTo: application.job.recruiter?.user?.email ?? null
+        replyTo: application.job.recruiter?.user?.email ?? null,
+        // Only on an acceptance; a refusal has no interview to announce.
+        interview: slot
       };
       let sent = false;
       let failure = null;
@@ -11017,6 +11152,49 @@ var getCvDirectory = async (req, res, next) => {
     next(err);
   }
 };
+var getRecruiterInterviews = async (req, res, next) => {
+  try {
+    const teamIds = await recruiterTeamIds(req.user.id);
+    const interviews = await prisma_default.interview.findMany({
+      where: {
+        application: {
+          recruiterId: req.user.role === "ADMIN" ? void 0 : { in: teamIds }
+        }
+      },
+      /* Selected, not included. The candidate's name and the offer's title
+       * are what a calendar shows; the password hash that `user: true` would
+       * bring along is not. */
+      select: {
+        id: true,
+        scheduledAt: true,
+        durationMinutes: true,
+        meetingUrl: true,
+        notes: true,
+        status: true,
+        createdAt: true,
+        application: {
+          select: {
+            id: true,
+            status: true,
+            job: { select: { id: true, title: true } },
+            candidate: {
+              select: {
+                id: true,
+                user: {
+                  select: { firstName: true, lastName: true, email: true }
+                }
+              }
+            }
+          }
+        }
+      },
+      orderBy: { scheduledAt: "asc" }
+    });
+    res.status(200).json({ status: "success", data: { interviews } });
+  } catch (err) {
+    next(err);
+  }
+};
 
 // server/routes/application.routes.ts
 var router5 = Router5();
@@ -11029,6 +11207,11 @@ router5.get(
   restrictTo("RECRUITER", "ADMIN"),
   requireRecruiterTier("CORPORATE"),
   getCvDirectory
+);
+router5.get(
+  "/interviews",
+  restrictTo("RECRUITER", "ADMIN"),
+  getRecruiterInterviews
 );
 router5.patch("/:id/status", restrictTo("RECRUITER", "ADMIN"), updateApplicationStatus);
 var application_routes_default = router5;

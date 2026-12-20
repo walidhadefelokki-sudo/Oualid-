@@ -84,6 +84,40 @@ export interface ApplicationRecord {
   } | null;
 }
 
+/**
+ * What a recruiter books when they accept a candidate.
+ *
+ * `scheduledAt` is a full ISO instant, not a local "2027-01-05 10:00".
+ * The server writes it into an e-mail in Africa/Algiers time, and a string
+ * without an offset would be read as UTC and announce the wrong hour.
+ */
+export interface InterviewBooking {
+  scheduledAt: string;
+  durationMinutes?: number | null;
+  meetingUrl?: string | null;
+  notes?: string | null;
+}
+
+/** One interview, as the calendar screen reads it. */
+export interface RecruiterInterview {
+  id: string;
+  scheduledAt: string;
+  durationMinutes?: number | null;
+  meetingUrl?: string | null;
+  notes?: string | null;
+  status: 'SCHEDULED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+  createdAt: string;
+  application: {
+    id: string;
+    status: ApplicationStatus;
+    job: { id: string; title: string };
+    candidate: {
+      id: string;
+      user: { firstName?: string | null; lastName?: string | null; email: string };
+    };
+  };
+}
+
 class ApplicationService {
   /**
    * Candidate: Apply to a job (uses the CV already on the candidate's
@@ -130,11 +164,15 @@ class ApplicationService {
   async updateStatus(
     applicationId: string,
     status: ApplicationStatus,
-    rejectionReason?: string
+    rejectionReason?: string,
+    interview?: InterviewBooking
   ): Promise<StatusUpdateResult> {
     const response = await api.patch(`/applications/${applicationId}/status`, {
       status,
       ...(rejectionReason?.trim() ? { rejectionReason: rejectionReason.trim() } : {}),
+      // Required by the server on ACCEPTED, which is what puts a date in the
+      // candidate's e-mail. Sent on nothing else.
+      ...(status === 'ACCEPTED' && interview ? { interview } : {}),
     });
 
     return {
@@ -144,6 +182,17 @@ class ApplicationService {
       emailDelivered: response.data.emailDelivered,
       message: response.data.message,
     };
+  }
+
+  /**
+   * Recruiter: every interview this company has in the diary.
+   *
+   * Company-wide and scoped on the server to the recruiter's own team, so
+   * the request carries nothing that says whose calendar to return.
+   */
+  async getInterviews(): Promise<RecruiterInterview[]> {
+    const response = await api.get('/applications/interviews');
+    return response.data.data.interviews ?? [];
   }
 }
 

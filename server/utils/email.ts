@@ -1,4 +1,5 @@
 import { Resend } from 'resend';
+import { formatInterviewMoment } from "./interviewSlot";
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
 
@@ -1263,6 +1264,19 @@ export interface ApplicationDecisionDetails {
    * before: no Reply-To at all is better than one that bounces.
    */
   replyTo?: string | null;
+  /**
+   * The interview the employer booked when they accepted.
+   *
+   * The whole point of the acceptance e-mail for a candidate is "when do I
+   * come in", so this is in the message rather than behind a login. Absent
+   * on a refusal, and absent on an acceptance made before this existed.
+   */
+  interview?: {
+    scheduledAt: Date | string;
+    durationMinutes?: number | null;
+    meetingUrl?: string | null;
+    notes?: string | null;
+  } | null;
 }
 
 /**
@@ -1300,20 +1314,50 @@ export const sendApplicationAcceptedEmail = async (
   const jobTitle = escapeForEmail(details.jobTitle);
   const company = escapeForEmail(details.company);
 
+  /* The booked interview, written in Algiers time. A candidate planning
+   * their morning around this must not be told an hour that is off by one
+   * because the server happens to run in UTC. */
+  const slot = details.interview
+    ? formatInterviewMoment(new Date(details.interview.scheduledAt))
+    : null;
+
+  const duration = details.interview?.durationMinutes
+    ? `${details.interview.durationMinutes} minutes`
+    : null;
+
   const body = `
     ${paragraph(`Bonjour <strong>${greeting}</strong>,`)}
     ${paragraph(
       `Nous avons le plaisir de vous informer que votre candidature pour le poste <strong>${jobTitle}</strong> aupr&egrave;s de <strong>${company}</strong> a &eacute;t&eacute; retenue.`
     )}
     ${paragraph(
-      `L'entreprise souhaite poursuivre le processus de recrutement avec vous.`
+      slot
+        ? `<strong>${company}</strong> vous convie &agrave; un entretien le <strong>${escapeForEmail(slot.date)}</strong> &agrave; <strong>${escapeForEmail(slot.time)}</strong>.`
+        : `L'entreprise souhaite poursuivre le processus de recrutement avec vous.`
     )}
 
     ${detailBlock(
       detailRow('&#128204;', 'Poste', jobTitle) +
         detailRow('&#127970;', 'Entreprise', company) +
-        detailRow('&#9989;', 'Statut', 'Candidature retenue')
+        (slot ? detailRow('&#128197;', 'Date', escapeForEmail(slot.date)) : '') +
+        (slot ? detailRow('&#128336;', 'Heure', escapeForEmail(slot.time)) : '') +
+        (duration ? detailRow('&#9203;', 'Dur&eacute;e', escapeForEmail(duration)) : '') +
+        detailRow('&#9989;', 'Statut', slot ? 'Entretien programm&eacute;' : 'Candidature retenue')
     )}
+
+    ${
+      details.interview?.notes
+        ? paragraph(
+            `<strong>Informations pratiques :</strong><br>${escapeForEmail(details.interview.notes).replace(/\n/g, '<br>')}`
+          )
+        : ''
+    }
+
+    ${
+      details.interview?.meetingUrl
+        ? button(details.interview.meetingUrl, "Rejoindre l'entretien")
+        : ''
+    }
 
     ${paragraph(
       `Nous vous invitons &agrave; consulter votre espace candidat pour suivre les prochaines &eacute;tapes et prendre connaissance des &eacute;ventuelles informations compl&eacute;mentaires.`
@@ -1331,7 +1375,11 @@ export const sendApplicationAcceptedEmail = async (
     '',
     `Nous avons le plaisir de vous informer que votre candidature pour le poste ${details.jobTitle} auprès de ${details.company} a été retenue.`,
     '',
-    "L'entreprise souhaite poursuivre le processus de recrutement avec vous.",
+    slot
+      ? `${details.company} vous convie à un entretien le ${slot.date} à ${slot.time}${duration ? ` (${duration})` : ''}.`
+      : "L'entreprise souhaite poursuivre le processus de recrutement avec vous.",
+    ...(details.interview?.notes ? ['', `Informations pratiques : ${details.interview.notes}`] : []),
+    ...(details.interview?.meetingUrl ? ['', `Lien de l'entretien : ${details.interview.meetingUrl}`] : []),
     '',
     'Nous vous invitons à consulter votre espace candidat pour suivre les prochaines étapes et prendre connaissance des éventuelles informations complémentaires.',
     APP_URL,

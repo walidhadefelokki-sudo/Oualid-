@@ -22,6 +22,15 @@ router.get(
   requireRecruiterTier("CORPORATE"),
   applicationController.getCvDirectory
 );
+/* The interview calendar. Above /:id/status for the same reason the CV
+   directory sits above /job/:jobId — a literal path must never be at the
+   mercy of a parameter pattern added later. Open to every plan: booking an
+   interview is part of managing applications, which is free. */
+router.get(
+  "/interviews",
+  restrictTo("RECRUITER", "ADMIN"),
+  applicationController.getRecruiterInterviews
+);
 router.patch("/:id/status", restrictTo("RECRUITER", "ADMIN"), applicationController.updateApplicationStatus);
 
 export default router;

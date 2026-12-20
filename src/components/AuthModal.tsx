@@ -78,9 +78,9 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
     fr: {
       title: "Rejoignez Dar L'emploi",
       subtitle: "Choisissez votre profil pour commencer",
-      candidate: "Trouvez un emploi",
+      candidate: "Je suis un employé",
       candidateDesc: "Trouvez les meilleures opportunités et gérez vos candidatures.",
-      employer: "Trouvez des talents",
+      employer: "je suis une entreprise",
       employerDesc: "Publiez des offres et trouvez les meilleurs talents en Algérie.",
       fullName: "Nom complet",
       companyName: "Nom de l'entreprise",
@@ -101,9 +101,9 @@ export default function AuthModal({ isOpen, onClose, language, initialRole, init
     ar: {
       title: "انضم إلى Dar L'emploi",
       subtitle: "اختر ملفك الشخصي للبدء",
-      candidate: "ابحث عن وظيفة",
+      candidate: "أنا موظف",
       candidateDesc: "ابحث عن أفضل الفرص وقم بإدارة طلباتك.",
-      employer: "ابحث عن مواهب",
+      employer: "أنا شركة",
       employerDesc: "انشر العروض وابحث عن أفضل المواهب في الجزائر.",
       fullName: "الاسم الكامل",
       companyName: "اسم الشركة",

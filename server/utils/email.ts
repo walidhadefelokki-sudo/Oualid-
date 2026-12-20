@@ -244,6 +244,27 @@ const escapeForEmail = (value: string): string =>
 const paragraph = (text: string) =>
   `<p style="margin:0 0 14px;color:${BRAND.ink};font-size:15px;line-height:1.65;">${text}</p>`;
 
+/**
+ * The From header, with a display name that may have come from a recruiter.
+ *
+ * Header injection is the whole risk: a company name is typed into a form and
+ * ends up inside a quoted string in a mail header. A double quote closes that
+ * string early and a CR or LF starts a header of the sender's choosing — a
+ * Bcc, a different Reply-To — so neither survives to the header. A name that
+ * is nothing but those characters leaves an empty string, which falls back to
+ * the platform's own name rather than sending a message from `"" <...>`.
+ *
+ * Exported for the tests: this is the kind of guard that is quietly removed
+ * by a later refactor unless something fails when it is.
+ */
+export const senderHeader = (
+  displayName: string | undefined | null,
+  address: string | undefined
+): string => {
+  const safe = displayName?.replace(/["\\\r\n]+/g, " ").trim() || FROM_NAME;
+  return `"${safe}" <${address}>`;
+};
+
 export interface SendEmailOptions {
   /**
    * Sender address for this message, overriding the default. Must be a real
@@ -251,6 +272,20 @@ export interface SendEmailOptions {
    * with "550 No Such User Here" otherwise.
    */
   from?: string;
+  /**
+   * Display name for this message, overriding "Dar L'Emploi".
+   *
+   * For mail a company sends through the platform — a candidate being
+   * accepted or refused — so the candidate reads the employer's name in
+   * their inbox rather than the job board's. The address stays the
+   * platform's, because it is the only domain this server can pass SPF and
+   * DKIM for; see replyTo.
+   *
+   * Quotes and newlines are stripped before it reaches the header: this is a
+   * company name a recruiter typed, and a newline in a header is an
+   * injection point, not a formatting choice.
+   */
+  fromName?: string;
   /**
    * Where a reply should go, when that is not the sender.
    *
@@ -286,7 +321,9 @@ export const sendEmail = async (
   options: SendEmailOptions = {}
 ): Promise<boolean> => {
   const requested = options.from ?? FROM_ADDRESS;
-  const from = `"${FROM_NAME}" <${requested}>`;
+
+  const displayName = options.fromName;
+  const from = senderHeader(displayName, requested);
 
   // --- 1. The domain's own mail server -------------------------------------
   if (smtpHost) {
@@ -326,7 +363,7 @@ export const sendEmail = async (
             `Retrying as ${FROM_ADDRESS}. Fix EMAIL_FROM_REGISTER / EMAIL_FROM_INFO.`
         );
         try {
-          const info = await attempt(`"${FROM_NAME}" <${FROM_ADDRESS}>`);
+          const info = await attempt(senderHeader(displayName, FROM_ADDRESS));
           console.log(`Mail to ${to} sent via ${smtpHost} as ${FROM_ADDRESS}: ${info.messageId}`);
           return true;
         } catch (retryError) {
@@ -1212,7 +1249,34 @@ export interface ApplicationDecisionDetails {
   firstName?: string | null;
   jobTitle: string;
   company: string;
+  /**
+   * The employer's own address, for Reply-To.
+   *
+   * A decision belongs to the company, not to the job board, so the message
+   * goes out under the company's name and a candidate who hits Reply reaches
+   * the employer. It cannot be `from`: this server authenticates for
+   * darlemploi.dz alone, and an address on the company's own domain in From
+   * fails SPF and DKIM alignment, which puts an acceptance letter in a spam
+   * folder — the one message that must not go missing.
+   *
+   * Optional, and when it is absent the message is simply the platform's as
+   * before: no Reply-To at all is better than one that bounces.
+   */
+  replyTo?: string | null;
 }
+
+/**
+ * How a decision presents in the candidate's inbox.
+ *
+ * "Acme via Dar L'Emploi" rather than either name alone: the employer is who
+ * the candidate has been waiting to hear from, and the platform is the only
+ * thing that explains the address the mail actually came from.
+ */
+const decisionSender = (details: ApplicationDecisionDetails) => ({
+  from: FROM_INFO,
+  fromName: `${details.company} via ${FROM_NAME}`,
+  ...(details.replyTo?.trim() ? { replyTo: details.replyTo.trim() } : {}),
+});
 
 /**
  * Candidate: the employer has retained them.
@@ -1282,7 +1346,7 @@ export const sendApplicationAcceptedEmail = async (
     email,
     `Votre candidature a été retenue — ${details.jobTitle}`,
     layout('Candidature retenue', body),
-    { from: FROM_INFO, text }
+    { ...decisionSender(details), text }
   );
 };
 
@@ -1352,7 +1416,7 @@ export const sendApplicationRejectedEmail = async (
     email,
     `Mise à jour de votre candidature — ${details.jobTitle}`,
     layout('Mise &agrave; jour de votre candidature', body),
-    { from: FROM_INFO, text }
+    { ...decisionSender(details), text }
   );
 };
 

@@ -71,6 +71,68 @@ export interface RecruiterQuizAttempt {
   };
 }
 
+/**
+ * One answered question, as the recruiter's detail view reads it.
+ *
+ * The question travels with the answer because the recruiter is reading
+ * prose, not a score sheet: "Nous utilisions Redis" means nothing until you
+ * know it was asked about caching.
+ */
+export interface RecruiterAttemptAnswer {
+  id: string;
+  questionId: string;
+  answer: string;
+  /** The grader's mark for this one answer, 0-100. */
+  aiScore?: number | null;
+  recruiterScore?: number | null;
+  /** The grader's written note on this answer. */
+  aiFeedback?: string | null;
+  question?: {
+    id: string;
+    order: number;
+    question: string;
+    skill?: string | null;
+    difficulty: QuizQuestion["difficulty"];
+  } | null;
+}
+
+/**
+ * One attempt in full: the questions, what the candidate wrote, and the
+ * grading of each.
+ *
+ * Corporate only, enforced on the server. GET /quiz/attempt/:id sits behind
+ * requireRecruiterTier("CORPORATE") and additionally refuses an attempt by a
+ * candidate who never applied to one of this company's offers, so neither
+ * the plan nor the ownership rule is anything this file can relax.
+ */
+export interface RecruiterAttemptDetail {
+  id: string;
+  aiScore?: number | null;
+  recruiterScore?: number | null;
+  feedback?: string | null;
+  submittedAt?: string | null;
+  createdAt: string;
+  answers: RecruiterAttemptAnswer[];
+  quiz?: {
+    status: Quiz["status"];
+    generatedAt: string;
+    submittedAt?: string | null;
+    _count?: { questions: number };
+  } | null;
+  candidate: {
+    id: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    email: string;
+    candidateProfile?: {
+      id: string;
+      currentJobTitle?: string | null;
+      city?: string | null;
+      wilaya?: string | null;
+    } | null;
+  };
+}
+
 class QuizService {
   /**
    * Candidate: Get the quiz (generates it from the candidate's CV
@@ -115,9 +177,15 @@ class QuizService {
   }
 
   /**
-   * Recruiter/Admin: View a specific attempt.
+   * Recruiter (Corporate) / Admin: one attempt in full — every question,
+   * the candidate's own words, and the grading of each answer.
+   *
+   * The list endpoint deliberately does not carry these. Five answers and
+   * five written notes per candidate, across a hundred candidates, is most
+   * of a megabyte nobody has asked to read yet; this fetches one when a
+   * recruiter opens it.
    */
-  async getAttemptById(attemptId: string): Promise<QuizAttempt> {
+  async getAttemptById(attemptId: string): Promise<RecruiterAttemptDetail> {
     const response = await api.get(`/quiz/attempt/${attemptId}`);
     return response.data.data.attempt;
   }

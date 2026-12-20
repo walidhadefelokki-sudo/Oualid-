@@ -441,7 +441,11 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
       include: {
         job: {
           include: {
-            recruiter: true,
+            /* The publishing recruiter's account address, for Reply-To on the
+             * decision mail. A candidate who answers "thank you, when do I
+             * start?" should reach the employer, not a job board inbox that
+             * cannot answer them. */
+            recruiter: { include: { user: { select: { email: true } } } },
             company: { select: { name: true } },
           },
         },
@@ -574,6 +578,11 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
         firstName: candidateUser!.firstName,
         jobTitle: application.job.title,
         company: application.job.company?.name ?? "l'entreprise",
+        /* The message goes out as "<Company> via Dar L'Emploi" and replies
+         * land here. The From address stays the platform's because this
+         * server can only pass SPF and DKIM for its own domain; see
+         * ApplicationDecisionDetails.replyTo. */
+        replyTo: application.job.recruiter?.user?.email ?? null,
       };
 
       let sent = false;

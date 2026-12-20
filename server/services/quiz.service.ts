@@ -289,9 +289,70 @@ class QuizService {
   async getAttemptById(attemptId: string, requesterUserId: string, role: string) {
     const attempt = await prisma.quizAttempt.findUnique({
       where: { id: attemptId },
-      include: {
-        answers: { include: { question: true } },
-        candidate: { include: { candidateProfile: true } },
+      /* Selected, not `include`d — the same reason as getRecruiterAttempts.
+       *
+       * `candidate: { include: { candidateProfile: true } }` handed the whole
+       * User row, bcrypt hash and all, to every recruiter who opened an
+       * attempt. candidateProfile.id stays because the ownership check below
+       * reads it.
+       *
+       * Each answer is selected with its question. A recruiter opening this
+       * is reading what the candidate wrote, and an answer beside no question
+       * is unreadable; aiFeedback is the grader's own note on that answer,
+       * which is what makes a score something other than a number. */
+      select: {
+        id: true,
+        aiScore: true,
+        recruiterScore: true,
+        feedback: true,
+        submittedAt: true,
+        createdAt: true,
+        answers: {
+          select: {
+            id: true,
+            questionId: true,
+            answer: true,
+            aiScore: true,
+            recruiterScore: true,
+            aiFeedback: true,
+            question: {
+              select: {
+                id: true,
+                order: true,
+                question: true,
+                skill: true,
+                difficulty: true,
+              },
+            },
+          },
+          // Asked order, not insertion order: the candidate answered them
+          // in order and the recruiter reads them that way.
+          orderBy: { question: { order: "asc" } },
+        },
+        quiz: {
+          select: {
+            status: true,
+            generatedAt: true,
+            submittedAt: true,
+            _count: { select: { questions: true } },
+          },
+        },
+        candidate: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            candidateProfile: {
+              select: {
+                id: true,
+                currentJobTitle: true,
+                city: true,
+                wilaya: true,
+              },
+            },
+          },
+        },
       },
     });
 

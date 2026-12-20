@@ -590,9 +590,14 @@ var secondaryButton = (href, label) => `
 </table>`;
 var escapeForEmail = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 var paragraph = (text2) => `<p style="margin:0 0 14px;color:${BRAND.ink};font-size:15px;line-height:1.65;">${text2}</p>`;
+var senderHeader = (displayName, address) => {
+  const safe = displayName?.replace(/["\\\r\n]+/g, " ").trim() || FROM_NAME;
+  return `"${safe}" <${address}>`;
+};
 var sendEmail = async (to, subject, html, options = {}) => {
   const requested = options.from ?? FROM_ADDRESS;
-  const from = `"${FROM_NAME}" <${requested}>`;
+  const displayName = options.fromName;
+  const from = senderHeader(displayName, requested);
   if (smtpHost) {
     const attempt = async (sender) => transporter.sendMail({
       from: sender,
@@ -615,7 +620,7 @@ var sendEmail = async (to, subject, html, options = {}) => {
           `Sender ${requested} was rejected by ${smtpHost} \u2014 it is not a mailbox on this domain. Retrying as ${FROM_ADDRESS}. Fix EMAIL_FROM_REGISTER / EMAIL_FROM_INFO.`
         );
         try {
-          const info = await attempt(`"${FROM_NAME}" <${FROM_ADDRESS}>`);
+          const info = await attempt(senderHeader(displayName, FROM_ADDRESS));
           console.log(`Mail to ${to} sent via ${smtpHost} as ${FROM_ADDRESS}: ${info.messageId}`);
           return true;
         } catch (retryError) {
@@ -1011,6 +1016,11 @@ var sendNewApplicationEmail = async (email, details) => {
     { from: FROM_INFO, text: text2 }
   );
 };
+var decisionSender = (details) => ({
+  from: FROM_INFO,
+  fromName: `${details.company} via ${FROM_NAME}`,
+  ...details.replyTo?.trim() ? { replyTo: details.replyTo.trim() } : {}
+});
 var sendApplicationAcceptedEmail = async (email, details) => {
   const greeting = details.firstName?.trim() ? escapeForEmail(details.firstName.trim()) : "et f\xE9licitations";
   const jobTitle = escapeForEmail(details.jobTitle);
@@ -1057,7 +1067,7 @@ var sendApplicationAcceptedEmail = async (email, details) => {
     email,
     `Votre candidature a \xE9t\xE9 retenue \u2014 ${details.jobTitle}`,
     layout("Candidature retenue", body),
-    { from: FROM_INFO, text: text2 }
+    { ...decisionSender(details), text: text2 }
   );
 };
 var sendApplicationRejectedEmail = async (email, details) => {
@@ -1106,7 +1116,7 @@ var sendApplicationRejectedEmail = async (email, details) => {
     email,
     `Mise \xE0 jour de votre candidature \u2014 ${details.jobTitle}`,
     layout("Mise &agrave; jour de votre candidature", body),
-    { from: FROM_INFO, text: text2 }
+    { ...decisionSender(details), text: text2 }
   );
 };
 var sendJobPublishedEmail = async (email, details) => {
@@ -10846,7 +10856,11 @@ var updateApplicationStatus = async (req, res, next) => {
       include: {
         job: {
           include: {
-            recruiter: true,
+            /* The publishing recruiter's account address, for Reply-To on the
+             * decision mail. A candidate who answers "thank you, when do I
+             * start?" should reach the employer, not a job board inbox that
+             * cannot answer them. */
+            recruiter: { include: { user: { select: { email: true } } } },
             company: { select: { name: true } }
           }
         },
@@ -10911,7 +10925,12 @@ var updateApplicationStatus = async (req, res, next) => {
       const details = {
         firstName: candidateUser.firstName,
         jobTitle: application.job.title,
-        company: application.job.company?.name ?? "l'entreprise"
+        company: application.job.company?.name ?? "l'entreprise",
+        /* The message goes out as "<Company> via Dar L'Emploi" and replies
+         * land here. The From address stays the platform's because this
+         * server can only pass SPF and DKIM for its own domain; see
+         * ApplicationDecisionDetails.replyTo. */
+        replyTo: application.job.recruiter?.user?.email ?? null
       };
       let sent = false;
       let failure = null;
@@ -16468,9 +16487,70 @@ var QuizService = class {
   async getAttemptById(attemptId, requesterUserId, role) {
     const attempt = await prisma_default.quizAttempt.findUnique({
       where: { id: attemptId },
-      include: {
-        answers: { include: { question: true } },
-        candidate: { include: { candidateProfile: true } }
+      /* Selected, not `include`d — the same reason as getRecruiterAttempts.
+       *
+       * `candidate: { include: { candidateProfile: true } }` handed the whole
+       * User row, bcrypt hash and all, to every recruiter who opened an
+       * attempt. candidateProfile.id stays because the ownership check below
+       * reads it.
+       *
+       * Each answer is selected with its question. A recruiter opening this
+       * is reading what the candidate wrote, and an answer beside no question
+       * is unreadable; aiFeedback is the grader's own note on that answer,
+       * which is what makes a score something other than a number. */
+      select: {
+        id: true,
+        aiScore: true,
+        recruiterScore: true,
+        feedback: true,
+        submittedAt: true,
+        createdAt: true,
+        answers: {
+          select: {
+            id: true,
+            questionId: true,
+            answer: true,
+            aiScore: true,
+            recruiterScore: true,
+            aiFeedback: true,
+            question: {
+              select: {
+                id: true,
+                order: true,
+                question: true,
+                skill: true,
+                difficulty: true
+              }
+            }
+          },
+          // Asked order, not insertion order: the candidate answered them
+          // in order and the recruiter reads them that way.
+          orderBy: { question: { order: "asc" } }
+        },
+        quiz: {
+          select: {
+            status: true,
+            generatedAt: true,
+            submittedAt: true,
+            _count: { select: { questions: true } }
+          }
+        },
+        candidate: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            candidateProfile: {
+              select: {
+                id: true,
+                currentJobTitle: true,
+                city: true,
+                wilaya: true
+              }
+            }
+          }
+        }
       }
     });
     if (!attempt) {

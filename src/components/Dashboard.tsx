@@ -13,6 +13,7 @@ import RecruiterPlanCard, {
   HOME_PLAN_PRICING,
 } from "../constants/recruiterPlans";
 import QuizResults from "./recruiter/QuizResults";
+import QuizAnswersModal from "./recruiter/QuizAnswersModal";
 import type { QuizCandidate } from "./recruiter/QuizResults/QuizResults";
 import quizService from "../services/quiz.service";
 import OralPresentationResults from "./recruiter/OralPresentationResults";
@@ -977,6 +978,28 @@ const [candidateQuizAnswers, setCandidateQuizAnswers] =
      only one who can follow up when the message did not leave. */
   const handleAccept = (candidate: any) => openDecision(candidate, 'ACCEPTED');
   const handleReject = (candidate: any) => openDecision(candidate, 'REJECTED');
+  /* Which attempt's answers are open, if any.
+   *
+   * "Voir les détails" and "Voir le candidat" on the Résultats Quiz screen
+   * were wired to an empty function, so a recruiter could see a score and a
+   * rank and never the answers behind them. The row's id is the QuizAttempt
+   * id, which is what the detail endpoint takes.
+   *
+   * The name is kept beside the id so the panel has a header to show while
+   * the attempt is still loading. */
+  const [openQuizAttempt, setOpenQuizAttempt] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+
+  const handleOpenQuizCandidate = (candidate: QuizCandidate) =>
+    setOpenQuizAttempt({ id: candidate.id, name: candidate.fullName });
+
+  /* Still a stub, and still a dead button on the Filtre IA screen.
+   *
+   * It takes an AICandidate, which is a candidate the filter ranked — there
+   * is no quiz attempt behind it to open, so it cannot share the handler
+   * above. Wiring it belongs with that screen, not with this change. */
   const handleOpenCandidate = () => {};
   const handleViewPresentation = () => {};
   const handleEmail = (candidate: any) => {
@@ -4281,7 +4304,7 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
               recruiterPlan={recruiterTier}
               loading={loadingQuiz}
               onRefresh={loadQuizResults}
-              onOpenCandidate={handleOpenCandidate}
+              onOpenCandidate={handleOpenQuizCandidate}
             />
           );
 
@@ -9795,6 +9818,25 @@ handleAccept={handleAccept}
               </div>
             </motion.div>
           </div>
+        )}
+      </AnimatePresence>
+
+      {/* One candidate's quiz, read in full: the questions as asked, what the
+          candidate wrote, and the grading of each answer. Opened from the
+          Résultats Quiz screen, which otherwise shows only a score.
+
+          Corporate only, and not because of this line: the endpoint it calls
+          is behind requireRecruiterTier("CORPORATE") and refuses a candidate
+          who never applied to one of this company's offers. */}
+      <AnimatePresence>
+        {openQuizAttempt && (
+          <QuizAnswersModal
+            attemptId={openQuizAttempt.id}
+            candidateName={openQuizAttempt.name}
+            isRTL={isRTL}
+            lt={lt}
+            onClose={() => setOpenQuizAttempt(null)}
+          />
         )}
       </AnimatePresence>
 

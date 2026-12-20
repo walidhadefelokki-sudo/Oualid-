@@ -41,7 +41,7 @@ __export(credits_service_exports, {
   refundFor: () => refundFor,
   spend: () => spend
 });
-import { CreditEntryType, Prisma as Prisma2 } from "@prisma/client";
+import { CreditEntryType, Prisma as Prisma3 } from "@prisma/client";
 var InsufficientCreditsError, getOrCreateWallet, getBalance, move, spend, grant, refundFor, history, getCreditCosts, credits_service_default;
 var init_credits_service = __esm({
   "server/services/credits.service.ts"() {
@@ -60,7 +60,7 @@ var init_credits_service = __esm({
       try {
         return await tx.creditWallet.create({ data: { userId } });
       } catch (err) {
-        if (err instanceof Prisma2.PrismaClientKnownRequestError && err.code === "P2002") {
+        if (err instanceof Prisma3.PrismaClientKnownRequestError && err.code === "P2002") {
           const wallet = await tx.creditWallet.findUnique({ where: { userId } });
           if (wallet) return wallet;
         }
@@ -111,10 +111,10 @@ var init_credits_service = __esm({
             });
             return { balance: next, entryId: entry.id, replayed: false };
           },
-          { isolationLevel: Prisma2.TransactionIsolationLevel.Serializable }
+          { isolationLevel: Prisma3.TransactionIsolationLevel.Serializable }
         );
       } catch (err) {
-        if (idempotencyKey && err instanceof Prisma2.PrismaClientKnownRequestError && err.code === "P2002") {
+        if (idempotencyKey && err instanceof Prisma3.PrismaClientKnownRequestError && err.code === "P2002") {
           const winner = await prisma_default.creditLedgerEntry.findUnique({
             where: { idempotencyKey },
             select: { id: true, balanceAfter: true }
@@ -1008,6 +1008,104 @@ var sendNewApplicationEmail = async (email, details) => {
     email,
     `Nouvelle candidature \u2014 ${details.jobTitle} \u{1F4E9}`,
     layout("Nouvelle candidature", body),
+    { from: FROM_INFO, text: text2 }
+  );
+};
+var sendApplicationAcceptedEmail = async (email, details) => {
+  const greeting = details.firstName?.trim() ? escapeForEmail(details.firstName.trim()) : "et f\xE9licitations";
+  const jobTitle = escapeForEmail(details.jobTitle);
+  const company = escapeForEmail(details.company);
+  const body = `
+    ${paragraph(`Bonjour <strong>${greeting}</strong>,`)}
+    ${paragraph(
+    `Nous avons le plaisir de vous informer que votre candidature pour le poste <strong>${jobTitle}</strong> aupr&egrave;s de <strong>${company}</strong> a &eacute;t&eacute; retenue.`
+  )}
+    ${paragraph(
+    `L'entreprise souhaite poursuivre le processus de recrutement avec vous.`
+  )}
+
+    ${detailBlock(
+    detailRow("&#128204;", "Poste", jobTitle) + detailRow("&#127970;", "Entreprise", company) + detailRow("&#9989;", "Statut", "Candidature retenue")
+  )}
+
+    ${paragraph(
+    `Nous vous invitons &agrave; consulter votre espace candidat pour suivre les prochaines &eacute;tapes et prendre connaissance des &eacute;ventuelles informations compl&eacute;mentaires.`
+  )}
+
+    ${button(APP_URL, "Ouvrir mon espace candidat")}
+
+    ${paragraph(
+    `Nous vous f&eacute;licitons et vous souhaitons beaucoup de succ&egrave;s pour la suite.`
+  )}
+    ${paragraph(`Cordialement,<br>L'&eacute;quipe Dar L'Emploi`)}`;
+  const text2 = [
+    `Bonjour ${details.firstName?.trim() || "et f\xE9licitations"},`,
+    "",
+    `Nous avons le plaisir de vous informer que votre candidature pour le poste ${details.jobTitle} aupr\xE8s de ${details.company} a \xE9t\xE9 retenue.`,
+    "",
+    "L'entreprise souhaite poursuivre le processus de recrutement avec vous.",
+    "",
+    "Nous vous invitons \xE0 consulter votre espace candidat pour suivre les prochaines \xE9tapes et prendre connaissance des \xE9ventuelles informations compl\xE9mentaires.",
+    APP_URL,
+    "",
+    "Nous vous f\xE9licitons et vous souhaitons beaucoup de succ\xE8s pour la suite.",
+    "",
+    "Cordialement,",
+    "L'\xE9quipe Dar L'Emploi"
+  ].join("\n");
+  return sendEmail(
+    email,
+    `Votre candidature a \xE9t\xE9 retenue \u2014 ${details.jobTitle}`,
+    layout("Candidature retenue", body),
+    { from: FROM_INFO, text: text2 }
+  );
+};
+var sendApplicationRejectedEmail = async (email, details) => {
+  const greeting = details.firstName?.trim() ? escapeForEmail(details.firstName.trim()) : "et merci";
+  const jobTitle = escapeForEmail(details.jobTitle);
+  const company = escapeForEmail(details.company);
+  const body = `
+    ${paragraph(`Bonjour <strong>${greeting}</strong>,`)}
+    ${paragraph(
+    `Nous vous remercions pour l'int&eacute;r&ecirc;t que vous avez port&eacute; au poste <strong>${jobTitle}</strong> aupr&egrave;s de <strong>${company}</strong>, ainsi que pour le temps consacr&eacute; &agrave; votre candidature.`
+  )}
+    ${paragraph(
+    `Apr&egrave;s &eacute;tude des candidatures re&ccedil;ues, nous sommes au regret de vous informer que votre profil n'a pas &eacute;t&eacute; retenu pour cette opportunit&eacute;.`
+  )}
+    ${paragraph(
+    `Cette d&eacute;cision ne remet pas en question vos comp&eacute;tences ou votre potentiel professionnel.`
+  )}
+    ${paragraph(
+    `Nous vous encourageons &agrave; continuer vos recherches et &agrave; consulter les autres opportunit&eacute;s disponibles sur Dar L'Emploi.`
+  )}
+
+    ${button(APP_URL, "Voir les offres disponibles")}
+
+    ${paragraph(
+    `Nous vous souhaitons beaucoup de r&eacute;ussite dans votre parcours professionnel.`
+  )}
+    ${paragraph(`Cordialement,<br>L'&eacute;quipe Dar L'Emploi`)}`;
+  const text2 = [
+    `Bonjour ${details.firstName?.trim() || "et merci"},`,
+    "",
+    `Nous vous remercions pour l'int\xE9r\xEAt que vous avez port\xE9 au poste ${details.jobTitle} aupr\xE8s de ${details.company}, ainsi que pour le temps consacr\xE9 \xE0 votre candidature.`,
+    "",
+    "Apr\xE8s \xE9tude des candidatures re\xE7ues, nous sommes au regret de vous informer que votre profil n'a pas \xE9t\xE9 retenu pour cette opportunit\xE9.",
+    "",
+    "Cette d\xE9cision ne remet pas en question vos comp\xE9tences ou votre potentiel professionnel.",
+    "",
+    "Nous vous encourageons \xE0 continuer vos recherches et \xE0 consulter les autres opportunit\xE9s disponibles sur Dar L'Emploi.",
+    APP_URL,
+    "",
+    "Nous vous souhaitons beaucoup de r\xE9ussite dans votre parcours professionnel.",
+    "",
+    "Cordialement,",
+    "L'\xE9quipe Dar L'Emploi"
+  ].join("\n");
+  return sendEmail(
+    email,
+    `Mise \xE0 jour de votre candidature \u2014 ${details.jobTitle}`,
+    layout("Mise &agrave; jour de votre candidature", body),
     { from: FROM_INFO, text: text2 }
   );
 };
@@ -2516,6 +2614,84 @@ import { Router as Router2 } from "express";
 // server/controllers/job.controller.ts
 init_prisma();
 import crypto7 from "crypto";
+import { Prisma as Prisma2 } from "@prisma/client";
+
+// server/utils/richText.ts
+import { z } from "zod";
+var markSchema = z.enum(["bold", "italic"]);
+var SAFE_HREF = /^(https?:\/\/|mailto:)[^\s<>"']+$/i;
+var MAX_TEXT = 5e3;
+var MAX_RUNS = 200;
+var MAX_ITEMS = 100;
+var MAX_BLOCKS = 200;
+var MAX_TOTAL_TEXT = 2e4;
+var inlineSchema = z.object({
+  text: z.string().max(MAX_TEXT),
+  marks: z.array(markSchema).max(2).optional(),
+  href: z.string().max(2e3).regex(SAFE_HREF).optional()
+});
+var runsSchema = z.array(inlineSchema).max(MAX_RUNS);
+var blockSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("heading"),
+    // Two levels only. The offer's title is the page's h1, so a description
+    // that could emit one would put two first-level headings on the page.
+    level: z.union([z.literal(2), z.literal(3)]),
+    content: runsSchema
+  }),
+  z.object({ type: z.literal("paragraph"), content: runsSchema }),
+  z.object({
+    type: z.literal("bulletList"),
+    items: z.array(runsSchema).max(MAX_ITEMS)
+  }),
+  z.object({
+    type: z.literal("orderedList"),
+    items: z.array(runsSchema).max(MAX_ITEMS)
+  })
+]);
+var richDocSchema = z.object({
+  type: z.literal("doc"),
+  version: z.literal(1),
+  blocks: z.array(blockSchema).max(MAX_BLOCKS)
+});
+var richDocToPlainText = (doc) => {
+  const lines = [];
+  for (const block of doc.blocks) {
+    const text2 = (runs) => runs.map((r) => r.text).join("");
+    if (block.type === "heading") {
+      lines.push(text2(block.content), "");
+    } else if (block.type === "paragraph") {
+      lines.push(text2(block.content));
+    } else {
+      const ordered = block.type === "orderedList";
+      block.items.forEach((item, i) => {
+        lines.push(`${ordered ? `${i + 1}. ` : "- "}${text2(item)}`);
+      });
+      lines.push("");
+    }
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+};
+var RichTextError = class extends Error {
+};
+var parseRichDescription = (value) => {
+  if (value === null || value === void 0) return null;
+  const parsed = richDocSchema.safeParse(value);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new RichTextError(
+      `Mise en forme de la description invalide${issue?.path?.length ? ` (${issue.path.join(".")})` : ""}.`
+    );
+  }
+  const doc = parsed.data;
+  const plainText = richDocToPlainText(doc);
+  if (plainText.length > MAX_TOTAL_TEXT) {
+    throw new RichTextError(
+      `La description ne peut pas d\xE9passer ${MAX_TOTAL_TEXT} caract\xE8res.`
+    );
+  }
+  return { doc, plainText };
+};
 
 // server/services/notification.service.ts
 init_prisma();
@@ -2567,6 +2743,12 @@ var statusNotification = (status, jobTitle, company) => {
       return {
         title: "Entretien propos\xE9",
         message: `${company} souhaite vous rencontrer pour le poste de \xAB ${jobTitle} \xBB.`,
+        type: NotificationType.SUCCESS
+      };
+    case "ACCEPTED":
+      return {
+        title: "Votre candidature a \xE9t\xE9 retenue !",
+        message: `${company} souhaite poursuivre le processus de recrutement avec vous pour le poste de \xAB ${jobTitle} \xBB.`,
         type: NotificationType.SUCCESS
       };
     case "HIRED":
@@ -3191,6 +3373,7 @@ var createJob = async (req, res, next) => {
     const {
       title,
       description,
+      descriptionRich,
       location,
       wilaya,
       country,
@@ -3204,7 +3387,15 @@ var createJob = async (req, res, next) => {
       categoryId,
       featured
     } = req.body;
-    if (!title || !description || !location || !type || !experienceLevel) {
+    let rich;
+    try {
+      rich = parseRichDescription(descriptionRich);
+    } catch (err) {
+      if (err instanceof RichTextError) return next(new AppError(err.message, 400));
+      throw err;
+    }
+    const descriptionText = rich ? rich.plainText : description;
+    if (!title || !descriptionText || !location || !type || !experienceLevel) {
       return next(new AppError("title, description, location, type and experienceLevel are required", 400));
     }
     const posting = await consumePosting(membership.companyId);
@@ -3227,7 +3418,8 @@ var createJob = async (req, res, next) => {
         data: {
           title,
           slug: slugify3(title),
-          description,
+          description: descriptionText,
+          descriptionRich: rich ? rich.doc : void 0,
           location,
           wilaya,
           country,
@@ -3305,6 +3497,7 @@ var updateJob = async (req, res, next) => {
     const {
       title,
       description,
+      descriptionRich,
       location,
       wilaya,
       country,
@@ -3320,6 +3513,14 @@ var updateJob = async (req, res, next) => {
       categoryId,
       featured
     } = req.body;
+    let rich;
+    try {
+      rich = parseRichDescription(descriptionRich);
+    } catch (err) {
+      if (err instanceof RichTextError) return next(new AppError(err.message, 400));
+      throw err;
+    }
+    const clearingRich = descriptionRich === null;
     let nextFeatured = void 0;
     if (featured !== void 0) {
       const plan = await getRecruiterPlan(req.user.id);
@@ -3347,7 +3548,8 @@ var updateJob = async (req, res, next) => {
       where: { id: req.params.id },
       data: {
         title,
-        description,
+        description: rich ? rich.plainText : description,
+        descriptionRich: rich ? rich.doc : clearingRich ? Prisma2.DbNull : void 0,
         location,
         wilaya,
         country,
@@ -6058,7 +6260,7 @@ var createFromService = async (req, res, next) => {
 
 // server/services/review.service.ts
 init_prisma();
-import { Prisma as Prisma3 } from "@prisma/client";
+import { Prisma as Prisma4 } from "@prisma/client";
 var ReviewError = class extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -6081,7 +6283,7 @@ var recomputeRating = async (freelancerUserId) => {
   await prisma_default.freelancerProfile.update({
     where: { id: profile.id },
     data: {
-      ratingAverage: agg._count.rating > 0 ? new Prisma3.Decimal((agg._avg.rating ?? 0).toFixed(2)) : null,
+      ratingAverage: agg._count.rating > 0 ? new Prisma4.Decimal((agg._avg.rating ?? 0).toFixed(2)) : null,
       ratingCount: agg._count.rating
     }
   });
@@ -6131,7 +6333,7 @@ var leave = async (orderId, authorId, input) => {
     if (isClient) await recomputeRating(targetId);
     return review;
   } catch (err) {
-    if (err instanceof Prisma3.PrismaClientKnownRequestError && err.code === "P2002") {
+    if (err instanceof Prisma4.PrismaClientKnownRequestError && err.code === "P2002") {
       throw new ReviewError("Vous avez d\xE9j\xE0 laiss\xE9 un avis sur cette commande.", 409);
     }
     throw err;
@@ -6279,7 +6481,7 @@ init_prisma();
 // server/services/portfolio.service.ts
 init_prisma();
 init_plans_service();
-import { Prisma as Prisma4 } from "@prisma/client";
+import { Prisma as Prisma5 } from "@prisma/client";
 var PortfolioError = class extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -6307,7 +6509,7 @@ var getOrCreate = async (freelancerId) => {
   try {
     return await prisma_default.portfolio.create({ data: { freelancerId } });
   } catch (err) {
-    if (err instanceof Prisma4.PrismaClientKnownRequestError && err.code === "P2002") {
+    if (err instanceof Prisma5.PrismaClientKnownRequestError && err.code === "P2002") {
       const p = await prisma_default.portfolio.findUnique({ where: { freelancerId } });
       if (p) return p;
     }
@@ -6764,7 +6966,7 @@ init_prisma();
 // server/services/marketplacePayment.service.ts
 init_prisma();
 init_credits_service();
-import { CreditEntryType as CreditEntryType5, MarketplacePaymentStatus, Prisma as Prisma5 } from "@prisma/client";
+import { CreditEntryType as CreditEntryType5, MarketplacePaymentStatus, Prisma as Prisma6 } from "@prisma/client";
 var PaymentError = class extends Error {
   constructor(message, status = 400) {
     super(message);
@@ -6826,7 +7028,7 @@ var issueInvoice = async (paymentId) => {
       }
     });
   } catch (err) {
-    if (err instanceof Prisma5.PrismaClientKnownRequestError && err.code === "P2002") {
+    if (err instanceof Prisma6.PrismaClientKnownRequestError && err.code === "P2002") {
       await prisma_default.marketplaceInvoice.create({
         data: {
           paymentId,
@@ -10159,7 +10361,7 @@ var aiAnalysis_service_default = new AIAnalysisService();
 
 // server/services/cvDirectory.service.ts
 init_prisma();
-import { Prisma as Prisma7 } from "@prisma/client";
+import { Prisma as Prisma8 } from "@prisma/client";
 var MAX_TERMS2 = 8;
 var MAX_PER_PAGE2 = 200;
 var searchSql = (q) => {
@@ -10167,7 +10369,7 @@ var searchSql = (q) => {
   if (!terms.length) return null;
   const perTerm = terms.map((term) => {
     const like = `%${term}%`;
-    return Prisma7.sql`(
+    return Prisma8.sql`(
       public.dl_unaccent(coalesce(u."firstName", '') || ' ' || coalesce(u."lastName", ''))
         ILIKE public.dl_unaccent(${like})
       OR public.dl_unaccent(coalesce(cp."currentJobTitle", '')) ILIKE public.dl_unaccent(${like})
@@ -10181,41 +10383,41 @@ var searchSql = (q) => {
       OR public.dl_unaccent(j.title) ILIKE public.dl_unaccent(${like})
     )`;
   });
-  return Prisma7.join(perTerm, " AND ");
+  return Prisma8.join(perTerm, " AND ");
 };
 var matchingCandidates = async (p, skip, take) => {
   const where = [
-    Prisma7.sql`a."recruiterId" IN (${Prisma7.join(p.recruiterProfileIds)})`
+    Prisma8.sql`a."recruiterId" IN (${Prisma8.join(p.recruiterProfileIds)})`
   ];
   const having = [];
-  if (p.jobId) where.push(Prisma7.sql`a."jobId" = ${p.jobId}`);
+  if (p.jobId) where.push(Prisma8.sql`a."jobId" = ${p.jobId}`);
   if (p.wilaya) {
-    where.push(Prisma7.sql`(
+    where.push(Prisma8.sql`(
       public.dl_unaccent(coalesce(cp.wilaya, '')) ILIKE public.dl_unaccent(${p.wilaya})
       OR public.dl_unaccent(coalesce(cp.city, '')) ILIKE public.dl_unaccent(${p.wilaya})
     )`);
   }
   if (typeof p.minExperience === "number" && Number.isFinite(p.minExperience)) {
     where.push(
-      Prisma7.sql`coalesce(cp."yearsExperience", 0) >= ${Math.trunc(p.minExperience)}`
+      Prisma8.sql`coalesce(cp."yearsExperience", 0) >= ${Math.trunc(p.minExperience)}`
     );
   }
   if (p.hasCv === true) {
-    where.push(Prisma7.sql`(cp."resumeId" IS NOT NULL OR cp."cvBuilderData" IS NOT NULL)`);
+    where.push(Prisma8.sql`(cp."resumeId" IS NOT NULL OR cp."cvBuilderData" IS NOT NULL)`);
   }
-  if (p.availableNow === true) where.push(Prisma7.sql`cp."availableImmediately" = true`);
+  if (p.availableNow === true) where.push(Prisma8.sql`cp."availableImmediately" = true`);
   if (p.q?.trim()) {
     const text2 = searchSql(p.q);
     if (text2) where.push(text2);
   }
   if (typeof p.minScore === "number" && Number.isFinite(p.minScore)) {
-    having.push(Prisma7.sql`coalesce(max(a."aiScore"), 0) >= ${p.minScore}`);
+    having.push(Prisma8.sql`coalesce(max(a."aiScore"), 0) >= ${p.minScore}`);
   }
   if (p.preselectedOnly === true) {
-    having.push(Prisma7.sql`bool_or(coalesce(a."isPreselected", false)) = true`);
+    having.push(Prisma8.sql`bool_or(coalesce(a."isPreselected", false)) = true`);
   }
-  const whereSql = Prisma7.join(where, " AND ");
-  const havingSql = having.length ? Prisma7.sql`HAVING ${Prisma7.join(having, " AND ")}` : Prisma7.empty;
+  const whereSql = Prisma8.join(where, " AND ");
+  const havingSql = having.length ? Prisma8.sql`HAVING ${Prisma8.join(having, " AND ")}` : Prisma8.empty;
   return prisma_default.$queryRaw`
     SELECT cp.id,
            count(*) OVER () AS total
@@ -10352,7 +10554,7 @@ var searchCvDirectory = async (params) => {
         FROM "Application" a
         JOIN "CandidateProfile" cp ON cp.id = a."candidateId"
         JOIN "User" u ON u.id = cp."userId"
-       WHERE a."recruiterId" IN (${Prisma7.join(params.recruiterProfileIds)})
+       WHERE a."recruiterId" IN (${Prisma8.join(params.recruiterProfileIds)})
          AND u."deletedAt" IS NULL
          AND u."status" <> 'DELETED'::"AccountStatus"`
   ]);
@@ -10572,11 +10774,13 @@ var getJobApplications = async (req, res, next) => {
       },
       orderBy: { appliedAt: "desc" }
     });
+    const plan = req.user.role === "ADMIN" ? "CORPORATE" : await getRecruiterPlan(req.user.id);
+    const corporate = plan === "CORPORATE";
     const candidateIds = [...new Set(applications.map((a) => a.candidateId))];
     const candidateUserIds = [
       ...new Set(applications.map((a) => a.candidate.userId))
     ];
-    const [quizzes, presentations] = await Promise.all([
+    const [quizzes, presentations] = corporate ? await Promise.all([
       prisma_default.quiz.findMany({
         where: { candidateId: { in: candidateUserIds } },
         include: { attempt: true }
@@ -10585,7 +10789,11 @@ var getJobApplications = async (req, res, next) => {
         where: { candidateId: { in: candidateIds } },
         include: { video: true }
       })
-    ]);
+    ]) : (
+      // Not fetched at all rather than fetched and stripped: the cheapest
+      // way to not leak something is to not have it.
+      [[], []]
+    );
     const quizByUserId = new Map(quizzes.map((q) => [q.candidateId, q]));
     const presentationByCandidateId = new Map(
       presentations.map((p) => [p.candidateId, p])
@@ -10611,10 +10819,28 @@ var getJobApplications = async (req, res, next) => {
     next(err);
   }
 };
+var SETTABLE_STATUSES = [
+  "PENDING",
+  "REVIEWING",
+  "SHORTLISTED",
+  "INTERVIEW",
+  "ACCEPTED",
+  "HIRED",
+  "REJECTED"
+];
+var DECISION_STATUSES = ["ACCEPTED", "REJECTED"];
 var updateApplicationStatus = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { status } = req.body;
+    const { status, rejectionReason } = req.body;
+    if (!SETTABLE_STATUSES.includes(status)) {
+      return next(
+        new AppError(
+          `status must be one of: ${SETTABLE_STATUSES.join(", ")}`,
+          400
+        )
+      );
+    }
     const application = await prisma_default.application.findUnique({
       where: { id },
       include: {
@@ -10624,7 +10850,22 @@ var updateApplicationStatus = async (req, res, next) => {
             company: { select: { name: true } }
           }
         },
-        candidate: { select: { userId: true } }
+        /* The candidate's own address and name, to write to them. Selected
+         * rather than the whole User row: this handler has no business with
+         * the password hash, and `user: true` would fetch it. */
+        candidate: {
+          select: {
+            userId: true,
+            user: {
+              select: {
+                email: true,
+                firstName: true,
+                status: true,
+                deletedAt: true
+              }
+            }
+          }
+        }
       }
     });
     if (!application) return next(new AppError("Application not found", 404));
@@ -10632,9 +10873,29 @@ var updateApplicationStatus = async (req, res, next) => {
     if (!teamIds.includes(application.job.recruiterId) && req.user.role !== "ADMIN") {
       return next(new AppError("Unauthorized", 403));
     }
-    const updatedApplication = await prisma_default.application.update({
-      where: { id },
-      data: { status }
+    const isDecision = DECISION_STATUSES.includes(status);
+    const alreadyTold = application.decisionEmailFor === status;
+    const shouldNotify = isDecision && !alreadyTold;
+    const reason = typeof rejectionReason === "string" ? rejectionReason.trim().slice(0, 2e3) : void 0;
+    const updatedApplication = await prisma_default.$transaction(async (tx) => {
+      const updated = await tx.application.update({
+        where: { id },
+        data: {
+          status,
+          ...status === "REJECTED" && reason !== void 0 ? { rejectionReason: reason || null } : {},
+          ...status === "ACCEPTED" ? { rejectionReason: null } : {},
+          ...shouldNotify ? {
+            decisionEmailFor: status,
+            // Cleared, not set: the send has not happened yet. Left as
+            // null, a row says "owed, outcome unknown", which is what it
+            // is until the lines below write the answer.
+            decisionEmailStatus: null,
+            decisionEmailAt: null,
+            decisionEmailError: null
+          } : {}
+        }
+      });
+      return updated;
     });
     if (application.status !== updatedApplication.status) {
       notifyApplicationStatus({
@@ -10644,9 +10905,49 @@ var updateApplicationStatus = async (req, res, next) => {
         company: application.job.company?.name ?? "L'entreprise"
       });
     }
+    const candidateUser = application.candidate.user;
+    const reachable = !!candidateUser?.email && candidateUser.status !== "SUSPENDED" && candidateUser.status !== "DELETED" && !candidateUser.deletedAt;
+    if (shouldNotify && reachable) {
+      const details = {
+        firstName: candidateUser.firstName,
+        jobTitle: application.job.title,
+        company: application.job.company?.name ?? "l'entreprise"
+      };
+      let sent = false;
+      let failure = null;
+      await deliverEmail(`Application ${status.toLowerCase()}`, async () => {
+        try {
+          sent = status === "ACCEPTED" ? await sendApplicationAcceptedEmail(candidateUser.email, details) : await sendApplicationRejectedEmail(candidateUser.email, details);
+          if (!sent) failure = "The mail provider did not accept the message.";
+        } catch (err) {
+          failure = err instanceof Error ? err.message : String(err);
+        }
+      });
+      await prisma_default.application.update({
+        where: { id },
+        data: {
+          decisionEmailStatus: sent ? "SENT" : "FAILED",
+          decisionEmailAt: /* @__PURE__ */ new Date(),
+          decisionEmailError: sent ? null : failure ?? "Timed out."
+        }
+      }).catch(
+        (err) => console.error("Could not record the decision e-mail result:", err)
+      );
+      if (!sent) {
+        return res.status(200).json({
+          status: "success",
+          data: { application: updatedApplication },
+          emailDelivered: false,
+          message: "La d\xE9cision est enregistr\xE9e, mais l'e-mail au candidat n'a pas pu \xEAtre envoy\xE9."
+        });
+      }
+    }
     res.status(200).json({
       status: "success",
-      data: { application: updatedApplication }
+      data: { application: updatedApplication },
+      // Present on every decision so the dashboard can tell "sent" from
+      // "nothing to send" without guessing from the status.
+      ...isDecision ? { emailDelivered: shouldNotify && reachable, alreadyNotified: alreadyTold } : {}
     });
   } catch (err) {
     next(err);
@@ -16048,22 +16349,37 @@ var QuizService = class {
       throw new AppError("This quiz has already been submitted.", 400);
     }
     const questionIds = new Set(quiz.questions.map((q) => q.id));
+    const seen = /* @__PURE__ */ new Set();
     for (const a of answers) {
-      if (!questionIds.has(a.questionId)) {
+      if (!a || !questionIds.has(a.questionId)) {
         throw new AppError("Invalid question in submission.", 400);
       }
+      if (seen.has(a.questionId)) {
+        throw new AppError("The same question was answered twice.", 400);
+      }
+      seen.add(a.questionId);
+      if (typeof a.answer !== "string" || !a.answer.trim()) {
+        const question = quiz.questions.find((q) => q.id === a.questionId);
+        throw new AppError(
+          `Question ${question?.order ?? "?"} is unanswered. Every question must be answered.`,
+          400,
+          "QUIZ_INCOMPLETE"
+        );
+      }
     }
-    if (answers.length !== quiz.questions.length) {
+    if (seen.size !== quiz.questions.length) {
       throw new AppError(
         `All ${quiz.questions.length} questions must be answered.`,
-        400
+        400,
+        "QUIZ_INCOMPLETE"
       );
     }
     const evaluated = await Promise.all(
       answers.map(async (a) => {
         const question = quiz.questions.find((q) => q.id === a.questionId);
-        const result = await evaluateAnswer(question.question, a.answer);
-        return { ...a, ...result };
+        const answer = a.answer.trim();
+        const result = await evaluateAnswer(question.question, answer);
+        return { ...a, answer, ...result };
       })
     );
     const aiScore = evaluated.reduce((sum, e) => sum + e.score, 0) / evaluated.length;
@@ -16209,9 +16525,48 @@ var QuizService = class {
     const [items, total] = await prisma_default.$transaction([
       prisma_default.quizAttempt.findMany({
         where,
-        include: {
-          answers: true,
-          candidate: { include: { candidateProfile: true } }
+        /* Selected, not `include`d.
+         *
+         * `candidate: { include: { candidateProfile: true } }` returned the
+         * whole User row — the bcrypt hash included — to every Corporate
+         * recruiter who opened this screen. The quiz list needs a name, an
+         * address and where they are; it does not need the password.
+         *
+         * The quiz's own question count comes with it, because "3 of 5
+         * answered" cannot be worked out from the answers alone. */
+        select: {
+          id: true,
+          aiScore: true,
+          recruiterScore: true,
+          submittedAt: true,
+          createdAt: true,
+          answers: {
+            select: { id: true, questionId: true, answer: true, aiScore: true }
+          },
+          quiz: {
+            select: {
+              status: true,
+              generatedAt: true,
+              submittedAt: true,
+              _count: { select: { questions: true } }
+            }
+          },
+          candidate: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              candidateProfile: {
+                select: {
+                  id: true,
+                  currentJobTitle: true,
+                  city: true,
+                  wilaya: true
+                }
+              }
+            }
+          }
         },
         skip,
         take: limit,

@@ -36,6 +36,41 @@ export interface Quiz {
   attempt?: QuizAttempt | null;
 }
 
+/**
+ * One candidate's attempt, as the recruiter's Résultats Quiz screen sees it.
+ *
+ * Corporate only, and enforced on the server: /quiz/recruiter sits behind
+ * requireRecruiterTier("CORPORATE") and is scoped to candidates who applied
+ * to this company's own offers, so neither the plan nor the ownership rule
+ * is anything this file can relax.
+ */
+export interface RecruiterQuizAttempt {
+  id: string;
+  aiScore?: number | null;
+  recruiterScore?: number | null;
+  submittedAt?: string | null;
+  createdAt: string;
+  answers: { id: string; questionId: string; answer: string; aiScore?: number | null }[];
+  quiz?: {
+    status: Quiz["status"];
+    generatedAt: string;
+    submittedAt?: string | null;
+    _count?: { questions: number };
+  } | null;
+  candidate: {
+    id: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    email: string;
+    candidateProfile?: {
+      id: string;
+      currentJobTitle?: string | null;
+      city?: string | null;
+      wilaya?: string | null;
+    } | null;
+  };
+}
+
 class QuizService {
   /**
    * Candidate: Get the quiz (generates it from the candidate's CV
@@ -85,6 +120,22 @@ class QuizService {
   async getAttemptById(attemptId: string): Promise<QuizAttempt> {
     const response = await api.get(`/quiz/attempt/${attemptId}`);
     return response.data.data.attempt;
+  }
+
+  /**
+   * Recruiter (Corporate): every attempt by a candidate who applied to one
+   * of this company's offers.
+   *
+   * Paged on the server. The default page size of 10 was too small for a
+   * screen that filters and sorts the whole list in the browser, so this
+   * asks for a page big enough to be that list.
+   */
+  async getRecruiterAttempts(
+    page = 1,
+    limit = 100
+  ): Promise<{ items: RecruiterQuizAttempt[]; pagination: { total: number; page: number; limit: number; pages: number } }> {
+    const response = await api.get("/quiz/recruiter", { params: { page, limit } });
+    return { items: response.data.items ?? [], pagination: response.data.pagination };
   }
 }
 

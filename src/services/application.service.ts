@@ -5,8 +5,26 @@ export type ApplicationStatus =
   | "REVIEWING"
   | "SHORTLISTED"
   | "INTERVIEW"
+  /** Retained, and the process continues. Not a hire; see the backend enum. */
+  | "ACCEPTED"
   | "HIRED"
   | "REJECTED";
+
+/**
+ * What a status change answers with.
+ *
+ * More than the application, because accepting or rejecting also writes to
+ * the candidate and that send can fail while the decision stands. The
+ * dashboard needs to be able to say "saved, but the candidate was not
+ * told" — which it cannot do from the application row alone.
+ */
+export interface StatusUpdateResult {
+  application: ApplicationRecord;
+  /** Undefined when the status sends nothing at all. */
+  emailDelivered?: boolean;
+  /** The server's explanation, when the send failed. */
+  message?: string;
+}
 
 export interface ApplicationCandidate {
   id: string;
@@ -96,14 +114,36 @@ class ApplicationService {
   /**
    * Recruiter/Admin: Update an application's status.
    */
+  /**
+   * Moves one application to a new status.
+   *
+   * ACCEPTED and REJECTED also write to the candidate. The server reports
+   * whether that e-mail actually left, because the recruiter is the only
+   * person who can follow up when it did not — so the result carries
+   * `emailDelivered` alongside the application rather than the application
+   * alone.
+   *
+   * `rejectionReason` is internal. It is stored on the application for the
+   * company's own records and is deliberately absent from the candidate's
+   * e-mail; see sendApplicationRejectedEmail.
+   */
   async updateStatus(
     applicationId: string,
-    status: ApplicationStatus
-  ): Promise<ApplicationRecord> {
+    status: ApplicationStatus,
+    rejectionReason?: string
+  ): Promise<StatusUpdateResult> {
     const response = await api.patch(`/applications/${applicationId}/status`, {
       status,
+      ...(rejectionReason?.trim() ? { rejectionReason: rejectionReason.trim() } : {}),
     });
-    return response.data.data.application;
+
+    return {
+      application: response.data.data.application,
+      // Absent on a status that sends nothing, which is not the same as a
+      // failure — hence undefined rather than false.
+      emailDelivered: response.data.emailDelivered,
+      message: response.data.message,
+    };
   }
 }
 

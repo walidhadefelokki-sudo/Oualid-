@@ -93,3 +93,83 @@
     display: none;
   }
 }
+
+/*
+ * The job description editor's surface.
+ *
+ * Tailwind's preflight strips headings and lists back to plain text, which is
+ * right for the app and wrong inside a contentEditable: the recruiter presses
+ * the bullet-list button and nothing appears to happen. These rules give the
+ * editing surface back the look of the formatting it is producing, scoped so
+ * they reach nothing else.
+ *
+ * They are a mirror of RichTextView's classes, not a shared source — the two
+ * are a deliberate pair, so what a recruiter sees while writing is what a
+ * visitor sees on the offer.
+ */
+.rich-editor :where(h2) {
+  font-size: 1.125rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  color: #173E7D;
+  margin: 1.5rem 0 0.5rem;
+}
+
+.rich-editor :where(h3) {
+  font-size: 0.875rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: rgb(23 62 125 / 0.7);
+  margin: 1.25rem 0 0.375rem;
+}
+
+.rich-editor :where(h2, h3):first-child {
+  margin-top: 0;
+}
+
+.rich-editor :where(p) {
+  margin: 0 0 0.75rem;
+}
+
+.rich-editor :where(ul, ol) {
+  margin: 0 0 1rem;
+  padding-inline-start: 1.5rem;
+}
+
+.rich-editor :where(ul) { list-style: disc; }
+.rich-editor :where(ol) { list-style: decimal; }
+
+.rich-editor :where(li) {
+  margin-bottom: 0.375rem;
+}
+
+.rich-editor :where(li)::marker {
+  color: #F68D58;
+}
+
+.rich-editor :where(a) {
+  color: #173E7D;
+  text-decoration: underline;
+  text-decoration-color: #F68D58;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+}
+
+.rich-editor :where(strong) { font-weight: 800; }
+.rich-editor :where(em) { font-style: italic; }
+
+/*
+ * The placeholder.
+ *
+ * An empty contentEditable is not :empty — the browser leaves a <p><br></p>
+ * behind, so no CSS selector can tell an empty surface from one holding a
+ * blank line. The component knows, because it holds the document; it says so
+ * with data-empty, and this only has to draw the hint.
+ */
+.rich-editor[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  color: #9CA3AF;
+  pointer-events: none;
+  display: block;
+}

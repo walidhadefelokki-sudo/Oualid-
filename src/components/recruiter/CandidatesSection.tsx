@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Briefcase, Clock, CheckCircle2, ChevronRight, ChevronLeft, MessageCircle,
+  Briefcase, Clock, CheckCircle2, ChevronRight, ChevronLeft,
   Camera, X, Search, ArrowUpDown, Mail, CalendarClock, Star, XCircle, ChevronDown, ClipboardList,
   MapPin, Languages as LanguagesIcon, GraduationCap, Wallet, Sparkles,
   TrendingUp, TrendingDown, ShieldCheck, Activity, Lock,
@@ -54,9 +54,16 @@ interface CandidatesSectionProps {
   selectedPresentationCandidate: Candidate | null;
   setSelectedPresentationCandidate: (c: Candidate | null) => void;
   OralPresentationViewer: React.ComponentType<{ candidateId: any }>;
-  handleWhatsAppContact: (phone: string, name: string) => void;
-  handleInterview?: (c: Candidate) => void;
-  handleHire?: (c: Candidate) => void;
+  /**
+   * Retain the candidate: sets ACCEPTED and sends the acceptance e-mail.
+   *
+   * This replaced "Embaucher". The two were never the same decision — the
+   * mail promises to carry on with somebody, not to employ them — and a row
+   * offering Présélectionner, Embaucher and Accepter would have been three
+   * buttons for one thought. HIRED is still set, from the preselection
+   * screens, where the end of the process belongs.
+   */
+  handleAccept?: (c: Candidate) => void;
   handleReject?: (c: Candidate) => void;
   handleEmail?: (c: Candidate) => void;
   handleShortlist?: (c: Candidate) => void;
@@ -69,6 +76,10 @@ interface CandidatesSectionProps {
 const STATUS_STYLES: Record<string, string> = {
   Nouveau: 'bg-emerald-50 text-emerald-600 border-emerald-100',
   'En cours': 'bg-blue-50 text-blue-600 border-blue-100',
+  // Accepté reads green like Nouveau would, so it carries the navy of a
+  // decision taken rather than of an application that just arrived.
+  'Accepté': 'bg-[#173E7D] text-white border-[#173E7D]',
+  Présélectionné: 'bg-amber-50 text-amber-600 border-amber-100',
   Refusé: 'bg-red-50 text-red-600 border-red-100',
 };
 const statusStyle = (s?: string) => STATUS_STYLES[s ?? ''] ?? 'bg-gray-50 text-gray-600 border-gray-100';
@@ -182,16 +193,14 @@ const iconBtn = 'w-9 h-9 rounded-xl flex items-center justify-center transition-
 
 function CandidateRow({
   candidate, isRTL, setSelectedCandidateCV, setSelectedPresentationCandidate,
-  handleWhatsAppContact, handleInterview, handleHire, handleReject, handleEmail,
+  handleAccept, handleReject, handleEmail,
   handleShortlist, handleViewQuiz, index,
   canViewOralPresentation, canViewPreselection, onRequestUpgrade,
 }: {
   candidate: Candidate; isRTL?: boolean; index: number;
   setSelectedCandidateCV: (c: Candidate) => void;
   setSelectedPresentationCandidate: (c: Candidate | null) => void;
-  handleWhatsAppContact: (phone: string, name: string) => void;
-  handleInterview?: (c: Candidate) => void;
-  handleHire?: (c: Candidate) => void;
+  handleAccept?: (c: Candidate) => void;
   handleReject?: (c: Candidate) => void;
   handleEmail?: (c: Candidate) => void;
   handleShortlist?: (c: Candidate) => void;
@@ -299,28 +308,24 @@ function CandidateRow({
             </button>
           )}
 
-          {/* Disabled without a number rather than opening a broken wa.me link. */}
-          <button
-            onClick={() => candidate.phone && handleWhatsAppContact(candidate.phone, candidate.name)}
-            disabled={!candidate.phone}
-            title={candidate.phone ? 'WhatsApp' : 'Numéro non renseigné'}
-            className={`${iconBtn} ${candidate.phone ? 'bg-[#25D366] text-white' : 'bg-gray-100 text-gray-300 cursor-not-allowed'}`}
-          >
-            <MessageCircle size={16} />
-          </button>
+          {/* Direct messaging and interview scheduling were both removed from
+              this screen. The WhatsApp button opened a chat outside the
+              platform, leaving no record on the application of what was
+              agreed; the calendar button only set the status to INTERVIEW,
+              which is a stage in the pipeline and not a meeting anybody was
+              invited to. The pipeline still moves through Présélectionner,
+              Accepter and Refuser, and e-mail — which does leave a trail —
+              stays. */}
           <button onClick={() => handleEmail?.(candidate)} title="Email" className={`${iconBtn} border`} style={{ color: NAVY, borderColor: '#E2E8F0' }}>
             <Mail size={16} />
-          </button>
-          <button onClick={() => handleInterview?.(candidate)} title="Planifier un entretien" className={`${iconBtn} border`} style={{ color: ORANGE, borderColor: '#FDE6D6' }}>
-            <CalendarClock size={16} />
           </button>
           <button onClick={() => handleShortlist?.(candidate)} title="Présélectionner" className={`${iconBtn} border border-amber-100 text-amber-500`}>
             <Star size={16} />
           </button>
-          <button onClick={() => handleHire?.(candidate)} title="Embaucher" className={`${iconBtn} bg-emerald-500 text-white`}>
+          <button onClick={() => handleAccept?.(candidate)} title="Accepter la candidature" className={`${iconBtn} bg-emerald-500 text-white`}>
             <CheckCircle2 size={16} />
           </button>
-          <button onClick={() => handleReject?.(candidate)} title="Refuser" className={`${iconBtn} bg-red-50 text-red-500 border border-red-100`}>
+          <button onClick={() => handleReject?.(candidate)} title="Refuser la candidature" className={`${iconBtn} bg-red-50 text-red-500 border border-red-100`}>
             <XCircle size={16} />
           </button>
         </div>
@@ -420,8 +425,8 @@ function CandidateRow({
 
 export default function CandidatesSection({
   candidatesByJob, isRTL, t, setSelectedCandidateCV, selectedPresentationCandidate,
-  setSelectedPresentationCandidate, OralPresentationViewer, handleWhatsAppContact,
-  handleInterview, handleHire, handleReject, handleEmail, handleShortlist, handleViewQuiz,
+  setSelectedPresentationCandidate, OralPresentationViewer,
+  handleAccept, handleReject, handleEmail, handleShortlist, handleViewQuiz,
   canViewOralPresentation, canViewPreselection, onRequestUpgrade,
 }: CandidatesSectionProps) {
   const [selectedJob, setSelectedJob] = useState<JobGroup | null>(null);
@@ -517,6 +522,8 @@ export default function CandidatesSection({
                     <option value="all">Tous les statuts</option>
                     <option value="Nouveau">Nouveau</option>
                     <option value="En cours">En cours</option>
+                    <option value="Présélectionné">Présélectionné</option>
+                    <option value="Accepté">Accepté</option>
                     <option value="Refusé">Refusé</option>
                   </select>
                   <button
@@ -547,9 +554,7 @@ export default function CandidatesSection({
                       isRTL={isRTL}
                       setSelectedCandidateCV={setSelectedCandidateCV}
                       setSelectedPresentationCandidate={setSelectedPresentationCandidate}
-                      handleWhatsAppContact={handleWhatsAppContact}
-                      handleInterview={handleInterview}
-                      handleHire={handleHire}
+                      handleAccept={handleAccept}
                       handleReject={handleReject}
                       handleEmail={handleEmail}
                       handleShortlist={handleShortlist}

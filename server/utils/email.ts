@@ -1204,6 +1204,158 @@ export interface JobPublishedDetails {
 }
 
 /** Recruiter: their job offer is live. */
+/* -------------------------------------------------------------------------- */
+/*                     The employer decides — accept / reject                  */
+/* -------------------------------------------------------------------------- */
+
+export interface ApplicationDecisionDetails {
+  firstName?: string | null;
+  jobTitle: string;
+  company: string;
+}
+
+/**
+ * Candidate: the employer has retained them.
+ *
+ * Sent once, by updateApplicationStatus, and only after the status has
+ * actually been written. Deliberately promises nothing beyond what has
+ * happened — the employer wants to carry on, which is not an offer of work —
+ * because this message arrives under Dar L'Emploi branding and a candidate
+ * who reads it as a hire will tell their current employer so.
+ *
+ * The job title and company name are escaped. Both come from a form a
+ * recruiter fills in, and this is HTML in a stranger's inbox.
+ */
+export const sendApplicationAcceptedEmail = async (
+  email: string,
+  details: ApplicationDecisionDetails
+) => {
+  const greeting = details.firstName?.trim()
+    ? escapeForEmail(details.firstName.trim())
+    : "et félicitations";
+  const jobTitle = escapeForEmail(details.jobTitle);
+  const company = escapeForEmail(details.company);
+
+  const body = `
+    ${paragraph(`Bonjour <strong>${greeting}</strong>,`)}
+    ${paragraph(
+      `Nous avons le plaisir de vous informer que votre candidature pour le poste <strong>${jobTitle}</strong> aupr&egrave;s de <strong>${company}</strong> a &eacute;t&eacute; retenue.`
+    )}
+    ${paragraph(
+      `L'entreprise souhaite poursuivre le processus de recrutement avec vous.`
+    )}
+
+    ${detailBlock(
+      detailRow('&#128204;', 'Poste', jobTitle) +
+        detailRow('&#127970;', 'Entreprise', company) +
+        detailRow('&#9989;', 'Statut', 'Candidature retenue')
+    )}
+
+    ${paragraph(
+      `Nous vous invitons &agrave; consulter votre espace candidat pour suivre les prochaines &eacute;tapes et prendre connaissance des &eacute;ventuelles informations compl&eacute;mentaires.`
+    )}
+
+    ${button(APP_URL, 'Ouvrir mon espace candidat')}
+
+    ${paragraph(
+      `Nous vous f&eacute;licitons et vous souhaitons beaucoup de succ&egrave;s pour la suite.`
+    )}
+    ${paragraph(`Cordialement,<br>L'&eacute;quipe Dar L'Emploi`)}`;
+
+  const text = [
+    `Bonjour ${details.firstName?.trim() || 'et félicitations'},`,
+    '',
+    `Nous avons le plaisir de vous informer que votre candidature pour le poste ${details.jobTitle} auprès de ${details.company} a été retenue.`,
+    '',
+    "L'entreprise souhaite poursuivre le processus de recrutement avec vous.",
+    '',
+    'Nous vous invitons à consulter votre espace candidat pour suivre les prochaines étapes et prendre connaissance des éventuelles informations complémentaires.',
+    APP_URL,
+    '',
+    'Nous vous félicitons et vous souhaitons beaucoup de succès pour la suite.',
+    '',
+    'Cordialement,',
+    "L'équipe Dar L'Emploi",
+  ].join('\n');
+
+  return sendEmail(
+    email,
+    `Votre candidature a été retenue — ${details.jobTitle}`,
+    layout('Candidature retenue', body),
+    { from: FROM_INFO, text }
+  );
+};
+
+/**
+ * Candidate: the employer has not retained them.
+ *
+ * No reason, and that is not an oversight. The recruiter can record why on
+ * the application and it stays there: a rejection reason typed for internal
+ * use is a note about somebody, written in the knowledge that they will not
+ * read it, and forwarding it would be a different promise than the one the
+ * field was filled in under. Nor does the message name a score, a ranking or
+ * the AI analysis.
+ *
+ * Sent once, after the status is written, same as the acceptance.
+ */
+export const sendApplicationRejectedEmail = async (
+  email: string,
+  details: ApplicationDecisionDetails
+) => {
+  const greeting = details.firstName?.trim()
+    ? escapeForEmail(details.firstName.trim())
+    : 'et merci';
+  const jobTitle = escapeForEmail(details.jobTitle);
+  const company = escapeForEmail(details.company);
+
+  const body = `
+    ${paragraph(`Bonjour <strong>${greeting}</strong>,`)}
+    ${paragraph(
+      `Nous vous remercions pour l'int&eacute;r&ecirc;t que vous avez port&eacute; au poste <strong>${jobTitle}</strong> aupr&egrave;s de <strong>${company}</strong>, ainsi que pour le temps consacr&eacute; &agrave; votre candidature.`
+    )}
+    ${paragraph(
+      `Apr&egrave;s &eacute;tude des candidatures re&ccedil;ues, nous sommes au regret de vous informer que votre profil n'a pas &eacute;t&eacute; retenu pour cette opportunit&eacute;.`
+    )}
+    ${paragraph(
+      `Cette d&eacute;cision ne remet pas en question vos comp&eacute;tences ou votre potentiel professionnel.`
+    )}
+    ${paragraph(
+      `Nous vous encourageons &agrave; continuer vos recherches et &agrave; consulter les autres opportunit&eacute;s disponibles sur Dar L'Emploi.`
+    )}
+
+    ${button(APP_URL, 'Voir les offres disponibles')}
+
+    ${paragraph(
+      `Nous vous souhaitons beaucoup de r&eacute;ussite dans votre parcours professionnel.`
+    )}
+    ${paragraph(`Cordialement,<br>L'&eacute;quipe Dar L'Emploi`)}`;
+
+  const text = [
+    `Bonjour ${details.firstName?.trim() || 'et merci'},`,
+    '',
+    `Nous vous remercions pour l'intérêt que vous avez porté au poste ${details.jobTitle} auprès de ${details.company}, ainsi que pour le temps consacré à votre candidature.`,
+    '',
+    "Après étude des candidatures reçues, nous sommes au regret de vous informer que votre profil n'a pas été retenu pour cette opportunité.",
+    '',
+    'Cette décision ne remet pas en question vos compétences ou votre potentiel professionnel.',
+    '',
+    "Nous vous encourageons à continuer vos recherches et à consulter les autres opportunités disponibles sur Dar L'Emploi.",
+    APP_URL,
+    '',
+    'Nous vous souhaitons beaucoup de réussite dans votre parcours professionnel.',
+    '',
+    'Cordialement,',
+    "L'équipe Dar L'Emploi",
+  ].join('\n');
+
+  return sendEmail(
+    email,
+    `Mise à jour de votre candidature — ${details.jobTitle}`,
+    layout('Mise &agrave; jour de votre candidature', body),
+    { from: FROM_INFO, text }
+  );
+};
+
 export const sendJobPublishedEmail = async (
   email: string,
   details: JobPublishedDetails

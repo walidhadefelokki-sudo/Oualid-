@@ -13,6 +13,8 @@ import RecruiterPlanCard, {
   HOME_PLAN_PRICING,
 } from "../constants/recruiterPlans";
 import QuizResults from "./recruiter/QuizResults";
+import type { QuizCandidate } from "./recruiter/QuizResults/QuizResults";
+import quizService from "../services/quiz.service";
 import OralPresentationResults from "./recruiter/OralPresentationResults";
 import PreselectedCandidates from "./recruiter/PreselectedCandidates";
 import PreselectionByOffer from "./recruiter/PreselectionByOffer";
@@ -29,6 +31,14 @@ import OralPresentationCard from "./candidate/OralPresentationCard";
 import OralPresentationViewer from "./recruiter/OralPresentationViewer";
 import AIQuiz from "./candidate/AIQuiz";
 import CandidatesSection from './recruiter/CandidatesSection.tsx';
+import RichTextEditor from './recruiter/RichTextEditor';
+import RichTextView from './RichTextView';
+import {
+  emptyRichDoc,
+  isRichDoc,
+  plainTextToRichDoc,
+  richDocToPlainText,
+} from '../types/richText';
 import { AlertCircle, 
   BarChart3, 
   Briefcase, 
@@ -54,6 +64,7 @@ import { AlertCircle,
   Cpu,
   Gem,
   CheckCircle2,
+  XCircle,
   Check,
   Clock,
   Camera,
@@ -296,7 +307,10 @@ interface Job {
   remote: string;
   salary: string;
   salaryMin: number;
+  /** The plain-text rendition. Always present. */
   description: string;
+  /** The formatted one, when the offer has it. Json, so: anything. */
+  descriptionRich?: unknown;
   requirements: string[];
   benefits: string[];
   logo: string;
@@ -498,12 +512,17 @@ export default function Dashboard({
     "Inclus dans l'offre Corporate",
     'متاح مع عرض Corporate'
   );
+  const premiumLockHint = lt(
+    'Included from the Annonces plan up',
+    "Inclus à partir de l'offre Annonces",
+    'متاح ابتداءً من عرض الإعلانات'
+  );
 
-  const handleWhatsAppContact = (phoneNumber: string, candidateName: string) => {
-    const message = encodeURIComponent(`Bonjour ${candidateName}, nous avons bien reçu votre candidature sur Algeria Jobs. Souhaitez-vous fixer un entretien ?`);
-    window.open(`https://wa.me/${phoneNumber.replace(/[^0-9]/g, '')}?text=${message}`, '_blank');
-  };
-  const [candidateQuizAnswers, setCandidateQuizAnswers] =
+  /* handleWhatsAppContact was removed with the Message button it served.
+     It was this screen's only caller, and the conversation it opened
+     happened outside the platform — nothing the recruiter agreed there ever
+     reached the application. The in-app messaging system is untouched. */
+const [candidateQuizAnswers, setCandidateQuizAnswers] =
   useState<Record<string, number[]>>({});
 
   const [candidateQuizFinished, setCandidateQuizFinished] =
@@ -514,7 +533,7 @@ export default function Dashboard({
     const [activeOralRecording, setActiveOralRecording] =
   useState<boolean>(false);
 
-  const [quizResults, setQuizResults] = useState([]);
+  const [quizResults, setQuizResults] = useState<QuizCandidate[]>([]);
   const [oralPresentationResults, setOralPresentationResults] = useState([]);
   const [preselectedCandidates, setPreselectedCandidates] = useState([]);
   const [aiCandidates, setAiCandidates] = useState([]);
@@ -536,6 +555,13 @@ export default function Dashboard({
         return "Nouveau";
       case "REJECTED":
         return "Refusé";
+      case "SHORTLISTED":
+        return "Présélectionné";
+      // Named rather than folded into "En cours": the recruiter has made a
+      // decision and the candidate has been written to about it, which is
+      // not the same as an application still being looked at.
+      case "ACCEPTED":
+        return "Accepté";
       case "HIRED":
         return "Recruté";
       default:
@@ -625,7 +651,65 @@ export default function Dashboard({
       setLoadingCandidates(false);
     }
   };
-  const loadQuizResults = () => {};
+  /**
+   * The quiz results for this company's applicants.
+   *
+   * This was `() => {}` — an empty stub — so the Résultats Quiz screen
+   * showed nothing to anybody, Corporate accounts included, however many
+   * candidates had sat the quiz. The endpoint, the permissions and the
+   * screen all existed; nothing ever fetched.
+   *
+   * Only asked for with the plan that may have it: /quiz/recruiter answers
+   * 403 below Corporate, and firing it anyway would log a failed request on
+   * every dashboard load for every other account.
+   */
+  const loadQuizResults = React.useCallback(async () => {
+    if (!access.preselection || isDemo) return;
+
+    try {
+      setLoadingQuiz(true);
+      const { items } = await quizService.getRecruiterAttempts();
+
+      setQuizResults(
+        items.map((attempt) => {
+          const profile = attempt.candidate.candidateProfile;
+          const total = attempt.quiz?._count?.questions ?? attempt.answers.length;
+
+          return {
+            id: attempt.id,
+            fullName:
+              `${attempt.candidate.firstName ?? ''} ${attempt.candidate.lastName ?? ''}`.trim() ||
+              attempt.candidate.email,
+            email: attempt.candidate.email,
+            position: profile?.currentJobTitle || 'Non précisé',
+            location: profile?.wilaya || profile?.city || 'Non précisé',
+            // The AI's mark out of 100. A recruiter's own override wins when
+            // one has been recorded, which is the point of having it.
+            quizScore: Math.round(attempt.recruiterScore ?? attempt.aiScore ?? 0),
+            aiScore:
+              attempt.aiScore == null ? undefined : Math.round(attempt.aiScore),
+            // Answered rather than asked: a submission is validated as
+            // complete, but an attempt from before that rule could hold
+            // fewer, and claiming 5/5 for it would be a lie.
+            questionsAnswered: attempt.answers.filter((a) => a.answer?.trim()).length,
+            totalQuestions: total,
+            // Not recorded; see the note on QuizCandidate.duration.
+            duration: null,
+            // When they completed it. The attempt's own submittedAt, falling
+            // back to when the row was written, which submitQuiz sets in the
+            // same transaction.
+            createdAt: attempt.submittedAt ?? attempt.createdAt,
+          };
+        })
+      );
+    } catch (err: any) {
+      console.error('Failed to load quiz results:', err);
+      setQuizResults([]);
+    } finally {
+      setLoadingQuiz(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [access.preselection, isDemo]);
   const loadPresentations = () => {};
   /* Preselection, grouped by offer.
    *
@@ -886,32 +970,13 @@ export default function Dashboard({
   /** Recruiter: open one candidate's uploaded CV. The server checks access. */
   const handleOpenCV = (candidate: { id: string }) =>
     openSignedCv(() => candidateProfileService.getCandidateCvFile(candidate.id));
-  const handleInterview = (candidate: any) =>
-    updateCandidateStatus(
-      candidate,
-      "INTERVIEW",
-      lt(
-        "Candidate moved to interview stage.",
-        "Candidat déplacé vers l'étape entretien.",
-        "تم نقل المرشح إلى مرحلة المقابلة."
-      )
-    );
-  const handleHire = (candidate: any) =>
-    updateCandidateStatus(
-      candidate,
-      "HIRED",
-      lt("Candidate hired!", "Candidat recruté !", "تم توظيف المرشح!")
-    );
-  const handleReject = (candidate: any) =>
-    updateCandidateStatus(
-      candidate,
-      "REJECTED",
-      lt(
-        "Candidate rejected.",
-        "Candidat refusé.",
-        "تم رفض المرشح."
-      )
-    );
+  /* Accepting and refusing both write to the candidate, so neither happens
+     on a single click. The dialog below confirms it, takes an optional
+     internal reason for a refusal, and shows what the server said about the
+     e-mail — which is the part a recruiter has to know, because they are the
+     only one who can follow up when the message did not leave. */
+  const handleAccept = (candidate: any) => openDecision(candidate, 'ACCEPTED');
+  const handleReject = (candidate: any) => openDecision(candidate, 'REJECTED');
   const handleOpenCandidate = () => {};
   const handleViewPresentation = () => {};
   const handleEmail = (candidate: any) => {
@@ -928,6 +993,84 @@ export default function Dashboard({
         "تمت إضافة المرشح إلى القائمة المختصرة."
       )
     );
+
+  /**
+   * Accept or refuse one candidate, with a confirmation step.
+   *
+   * Held in one piece of state rather than two booleans: the dialog is the
+   * same dialog either way, and which decision it is confirming is the only
+   * thing that differs.
+   */
+  const [decision, setDecision] = useState<{
+    candidate: any;
+    kind: 'ACCEPTED' | 'REJECTED';
+  } | null>(null);
+  const [decisionReason, setDecisionReason] = useState('');
+  const [decisionSaving, setDecisionSaving] = useState(false);
+
+  const openDecision = (candidate: any, kind: 'ACCEPTED' | 'REJECTED') => {
+    if (!candidate?.id) return;
+    setDecisionReason('');
+    setDecision({ candidate, kind });
+  };
+
+  const confirmDecision = async () => {
+    if (!decision || decisionSaving) return;
+
+    setDecisionSaving(true);
+    try {
+      const result = await applicationService.updateStatus(
+        decision.candidate.id,
+        decision.kind,
+        // Only ever with a refusal. The field is internal either way, but
+        // sending it alongside an acceptance would store a "reason" for a
+        // decision that has none.
+        decision.kind === 'REJECTED' ? decisionReason : undefined
+      );
+
+      await loadCandidates();
+      setDecision(null);
+      setDecisionReason('');
+
+      /* Three outcomes, not two. "Saved and the candidate was told" and
+         "saved but the e-mail failed" are both successes for the decision
+         and completely different for the recruiter, and reporting the
+         second as a plain success is how somebody ends up believing a
+         candidate was notified when they were not. */
+      if (result.emailDelivered === false) {
+        showToast(
+          result.message ||
+            lt(
+              'Decision saved, but the candidate could not be e-mailed.',
+              "Décision enregistrée, mais l'e-mail au candidat n'a pas pu être envoyé.",
+              'تم حفظ القرار، لكن تعذر إرسال البريد إلى المرشح.'
+            ),
+          'error'
+        );
+      } else if (decision.kind === 'ACCEPTED') {
+        showToast(
+          lt(
+            'Candidate accepted and notified by e-mail.',
+            'Candidature retenue. Le candidat a été informé par e-mail.',
+            'تم قبول الترشح وإبلاغ المرشح بالبريد الإلكتروني.'
+          )
+        );
+      } else {
+        showToast(
+          lt(
+            'Candidate rejected and notified by e-mail.',
+            'Candidature refusée. Le candidat a été informé par e-mail.',
+            'تم رفض الترشح وإبلاغ المرشح بالبريد الإلكتروني.'
+          )
+        );
+      }
+    } catch (error: any) {
+      const message = error?.response?.data?.message || error.message;
+      showToast(lt(`Error: ${message}`, `Erreur : ${message}`, `خطأ: ${message}`), 'error');
+    } finally {
+      setDecisionSaving(false);
+    }
+  };
 
   const [oralRecordingUrl, setOralRecordingUrl] =
     useState<string | null>(null);
@@ -946,9 +1089,22 @@ export default function Dashboard({
       loadAICandidates();
       loadCompany();
     }
-    loadQuizResults();
-    loadPresentations();
-    loadPreselectedCandidates();
+    /* The three Corporate screens, fetched only by an account that has
+       them. All three endpoints answer 403 below Corporate, and these ran
+       on every dashboard load for every plan — so a Free or Annonces
+       recruiter opened their dashboard and fired three forbidden requests,
+       visible in the console every time. Caught by watching a Premium
+       fixture load the page.
+
+       loadQuizResults carries the same check internally, because it is also
+       the refresh button on the screen itself. */
+    if (access.preselection) {
+      loadQuizResults();
+      loadPreselectedCandidates();
+    }
+    if (access.oralPresentation) {
+      loadPresentations();
+    }
 
     if (user?.role !== 'employer') {
       loadMyApplications();
@@ -1114,7 +1270,11 @@ export default function Dashboard({
     const allowed =
       user?.role === 'employer'
         ? ['employer-dashboard', 'post-job', 'manage-jobs', 'candidates', 'subscription', 'profile']
-        : ['jobs', 'applications', 'saved', 'cv-maker', 'profile', 'notifications'];
+        /* ai-quiz is here so a candidate turned away from an offer for not
+           having sat the quiz can be sent straight to it. The landing page
+           has no quiz of its own, so without this the refusal was an
+           instruction with nowhere to go. */
+        : ['jobs', 'applications', 'saved', 'cv-maker', 'profile', 'notifications', 'ai-quiz'];
 
     return allowed.includes(wanted) ? wanted : null;
   })();
@@ -1594,20 +1754,22 @@ export default function Dashboard({
           {/* PREMIUM + CORPORATE */}
           {/* ====================== */}
 
-          {(recruiterTier === 'paid' ||
-            recruiterTier === 'corporate') && (
-            <>
-              <SectionLabel>IA & Innovation</SectionLabel>
+          {/* Shown to every plan, reachable from Annonces up — the same
+              treatment the Corporate block below already had. A free account
+              could not see that AI screening existed, which is a strange way
+              to sell it. */}
+          <>
+            <SectionLabel>IA & Innovation</SectionLabel>
 
-              <SidebarItem
-                icon={Zap}
-                label="Filtrage IA"
-                active={activeTab === 'ai-filter'}
-                onClick={() => setActiveTab('ai-filter')}
-              />
-
-            </>
-          )}
+            <SidebarItem
+              icon={Zap}
+              label="Filtrage IA"
+              active={activeTab === 'ai-filter'}
+              onClick={() => setActiveTab('ai-filter')}
+              locked={!access.aiFilter}
+              lockedHint={premiumLockHint}
+            />
+          </>
 
           {/* ====================== */}
           {/* CORPORATE ONLY */}
@@ -2335,6 +2497,8 @@ export default function Dashboard({
         return { label: lt('Not selected', 'Non retenue', 'غير مقبولة'), className: 'text-red-600 bg-red-50 border-red-100' };
       case 'HIRED':
         return { label: lt('Hired', 'Recruté(e)', 'تم التوظيف'), className: 'text-emerald-700 bg-emerald-50 border-emerald-100' };
+      case 'ACCEPTED':
+        return { label: lt('Accepted', 'Retenue', 'تم قبولها'), className: 'text-emerald-700 bg-emerald-50 border-emerald-100' };
       case 'INTERVIEW':
         return { label: lt('Interview', 'Entretien', 'مقابلة'), className: 'text-orange-600 bg-orange-50 border-orange-100' };
       case 'SHORTLISTED':
@@ -2697,7 +2861,7 @@ export default function Dashboard({
   const [isSavingJob, setIsSavingJob] = useState(false);
   const [editJobData, setEditJobData] = useState({
     title: '',
-    description: '',
+    descriptionDoc: emptyRichDoc(),
     wilaya: 'Alger',
     type: 'CDI',
     experience: 'Confirmé (3-5 ans)',
@@ -2711,7 +2875,13 @@ export default function Dashboard({
       const job = await jobService.getJob(jobId);
       setEditJobData({
         title: job.title || '',
-        description: job.description || '',
+        /* An offer written before the editor existed opens as a document
+           built from its plain text — paragraphs, and the dashes the
+           recruiter typed as bullets kept as bullets. Editing an old offer
+           must not mean retyping it. */
+        descriptionDoc: isRichDoc(job.descriptionRich)
+          ? job.descriptionRich
+          : plainTextToRichDoc(job.description || ''),
         wilaya: job.wilaya || job.location || 'Alger',
         type: JOB_TYPE_LABEL[job.type] || 'CDI',
         experience: EXPERIENCE_LABEL[job.experienceLevel || ''] || 'Confirmé (3-5 ans)',
@@ -2732,7 +2902,9 @@ export default function Dashboard({
   const handleUpdateJob = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingJobId) return;
-    if (!editJobData.title.trim() || !editJobData.description.trim()) {
+    const descriptionText = richDocToPlainText(editJobData.descriptionDoc).trim();
+
+    if (!editJobData.title.trim() || !descriptionText) {
       showToast(
         lt(
           'Please fill in all required fields.',
@@ -2748,7 +2920,8 @@ export default function Dashboard({
     try {
       await jobService.updateJob(editingJobId, {
         title: editJobData.title,
-        description: editJobData.description,
+        description: descriptionText,
+        descriptionRich: editJobData.descriptionDoc,
         location: editJobData.wilaya,
         wilaya: editJobData.wilaya,
         type: (JOB_TYPE_MAP[editJobData.type] || 'FULL_TIME') as any,
@@ -2789,7 +2962,10 @@ export default function Dashboard({
     wilaya: 'Alger',
     type: 'CDI',
     experience: 'Confirmé (3-5 ans)',
-    description: '',
+    /* The description is a document now, not a string. The plain text the
+       API also needs is derived from it at submit time rather than tracked
+       alongside, so the two can never drift apart. */
+    descriptionDoc: emptyRichDoc(),
     requirements: '',
     benefits: '',
     deadline: ''
@@ -2815,7 +2991,9 @@ export default function Dashboard({
     // The sector is marked required on the form and nothing checked it, so
     // every offer so far was stored without one. The CV directory filters on
     // it, so an offer with no sector is invisible to that filter.
-    if (!newJobData.title || !newJobData.description || !newJobData.sector) {
+    const descriptionText = richDocToPlainText(newJobData.descriptionDoc).trim();
+
+    if (!newJobData.title || !descriptionText || !newJobData.sector) {
       alert(language === 'ar' ? 'يرجى ملء جميع الحقول المطلوبة.' : 'Veuillez remplir tous les champs obligatoires.');
       return;
     }
@@ -2823,7 +3001,10 @@ export default function Dashboard({
     try {
       await jobService.createJob({
         title: newJobData.title,
-        description: newJobData.description,
+        // Both: the server derives the plain text from the document and
+        // ignores this, but an older build of the API would not.
+        description: descriptionText,
+        descriptionRich: newJobData.descriptionDoc,
         location: newJobData.wilaya,
         wilaya: newJobData.wilaya,
         type: (JOB_TYPE_MAP[newJobData.type] || 'FULL_TIME') as any,
@@ -3023,6 +3204,7 @@ export default function Dashboard({
       : (language === 'ar' ? 'غير محدد' : 'Non précisé'),
     salaryMin: job.salaryMin || 0,
     description: job.description,
+    descriptionRich: job.descriptionRich,
     requirements: [],
     benefits: [],
     logo: job.company?.logo?.url || 'https://images.unsplash.com/photo-1521737711867-e3b97375f902?auto=format&fit=crop&q=80&w=200',
@@ -4075,6 +4257,24 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
           );
 
         case "quiz-results":
+          /* Guarded on the page, not only in the menu. A disabled sidebar
+             entry is a courtesy; activeTab is reachable from a deep link and
+             from the mobile menu, and /quiz/recruiter refuses a non-Corporate
+             account regardless — so without this the tab would render an
+             empty list and read as "you have no quiz results" rather than
+             "this is not in your plan". */
+          if (!access.preselection) {
+            return (
+              <TierLockedScreen
+                title="Résultats Quiz"
+                description="Consultez les réponses, le score et la date de passage du quiz d'évaluation de chaque candidat ayant postulé à vos offres. Réservé au plan Corporate."
+                requiredTier="Corporate"
+                icon={Award}
+                onUpgrade={() => setActiveTab('subscription')}
+              />
+            );
+          }
+
           return (
             <QuizResults
               candidates={quizResults}
@@ -4086,6 +4286,18 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
           );
 
         case "oral-results":
+          if (!access.oralPresentation) {
+            return (
+              <TierLockedScreen
+                title="Présentations orales"
+                description="Regardez la présentation vidéo enregistrée par chaque candidat. Réservé au plan Corporate."
+                requiredTier="Corporate"
+                icon={Volume2}
+                onUpgrade={() => setActiveTab('subscription')}
+              />
+            );
+          }
+
           return (
             <OralPresentationResults
               candidates={oralPresentationResults}
@@ -4097,6 +4309,18 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
           );
 
         case "preselected":
+          if (!access.preselection) {
+            return (
+              <TierLockedScreen
+                title="Présélection"
+                description="Classez et présélectionnez automatiquement vos candidats offre par offre. Réservé au plan Corporate."
+                requiredTier="Corporate"
+                icon={Star}
+                onUpgrade={() => setActiveTab('subscription')}
+              />
+            );
+          }
+
           return (
             <PreselectionByOffer
               data={preselectionData}
@@ -4117,6 +4341,21 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
           );
 
         case "ai-filter":
+          // Premium, not Corporate: aiAnalysis.routes.ts asks for PREMIUM,
+          // and the gate here has to name the same tier the server does or
+          // the padlock lies in one direction or the other.
+          if (!access.aiFilter) {
+            return (
+              <TierLockedScreen
+                title="Filtrage IA"
+                description="Laissez l'IA lire les CV reçus et classer vos candidats par pertinence pour chaque offre. Inclus à partir du plan Annonces."
+                requiredTier="Premium"
+                icon={Zap}
+                onUpgrade={() => setActiveTab('subscription')}
+              />
+            );
+          }
+
           return (
             <AIFilterResults
               candidates={aiCandidates}
@@ -4476,9 +4715,7 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
       selectedPresentationCandidate={selectedPresentationCandidate}
       setSelectedPresentationCandidate={setSelectedPresentationCandidate}
       OralPresentationViewer={OralPresentationViewer}
-      handleWhatsAppContact={handleWhatsAppContact}
-      handleInterview={handleInterview}
-      handleHire={handleHire}
+handleAccept={handleAccept}
       handleReject={handleReject}
       handleEmail={handleEmail}
       handleShortlist={handleShortlist}
@@ -4486,7 +4723,13 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
       canViewOralPresentation={access.oralPresentation}
       canViewPreselection={access.preselection}
       onRequestUpgrade={() => setActiveTab('subscription')}
-      // handleViewQuiz omitted — no per-candidate quiz detail modal yet
+      /* The quiz button opens the Résultats Quiz screen, which holds the
+         status, the score, the completion date and the answers. It did
+         nothing at all before — the prop was left out, so a Corporate
+         recruiter clicked a button with no handler. A per-candidate modal
+         would be better and this is not it; a screen that exists beats a
+         button that does nothing. */
+      handleViewQuiz={() => setActiveTab('quiz-results')}
     />
   );
         // case 'candidates':
@@ -5073,13 +5316,16 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
 
                 <div className={`space-y-3 ${isRTL ? 'text-right' : ''}`}>
                   <label className="text-sm font-bold text-gray-900">{lt("Job description *", "Description du poste *", "وصف المنصب *")}</label>
-                  <textarea 
-                    rows={6} 
-                    required
-                    placeholder="Décrivez les responsabilités, l'environnement de travail..." 
-                    value={newJobData.description}
-                    onChange={(e) => setNewJobData({...newJobData, description: e.target.value})}
-                    className={`w-full px-6 py-4 rounded-2xl border border-gray-100 outline-none focus:border-[#173E7D] transition-all bg-white text-gray-700 resize-none ${isRTL ? 'text-right' : ''}`} 
+                  <RichTextEditor
+                    lt={lt}
+                    isRTL={isRTL}
+                    value={newJobData.descriptionDoc}
+                    onChange={(descriptionDoc) => setNewJobData({ ...newJobData, descriptionDoc })}
+                    placeholder={lt(
+                      'Describe the role, the responsibilities and the working environment…',
+                      "Décrivez le poste, les responsabilités et l'environnement de travail…",
+                      'صف المنصب والمسؤوليات وبيئة العمل…'
+                    )}
                   />
                 </div>
 
@@ -8389,12 +8635,11 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
 
                   <div className={`space-y-3 ${isRTL ? 'text-right' : ''}`}>
                     <label className="text-sm font-bold text-gray-900">{t('description')} *</label>
-                    <textarea
-                      required
-                      rows={7}
-                      value={editJobData.description}
-                      onChange={(e) => setEditJobData({ ...editJobData, description: e.target.value })}
-                      className={`w-full px-6 py-4 rounded-2xl border border-gray-100 outline-none focus:border-[#173E7D] transition-all bg-white text-gray-700 resize-y ${isRTL ? 'text-right' : ''}`}
+                    <RichTextEditor
+                      lt={lt}
+                      isRTL={isRTL}
+                      value={editJobData.descriptionDoc}
+                      onChange={(descriptionDoc) => setEditJobData({ ...editJobData, descriptionDoc })}
                     />
                   </div>
 
@@ -8488,16 +8733,18 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                     active={activeTab === 'candidates'} 
                     onClick={() => { setActiveTab('candidates'); setIsSidebarOpen(false); }} 
                   />
-                  {/* Premium and Corporate. Gratuit does not include the AI
-                      filter, and this menu used to offer it to everyone. */}
-                  {(recruiterTier === 'paid' || recruiterTier === 'corporate') && (
-                    <SidebarItem
-                      icon={Cpu}
-                      label={lt('AI filter', 'Filtre IA', 'فلتر الذكاء الاصطناعي')}
-                      active={activeTab === 'ai-filter'}
-                      onClick={() => { setActiveTab('ai-filter'); setIsSidebarOpen(false); }}
-                    />
-                  )}
+                  {/* Shown to every plan, locked below Annonces — the same
+                      treatment the Corporate entries below already had.
+                      Hiding it meant a free account could not see that AI
+                      screening was something the platform does. */}
+                  <SidebarItem
+                    icon={Cpu}
+                    label={lt('AI filter', 'Filtre IA', 'فلتر الذكاء الاصطناعي')}
+                    active={activeTab === 'ai-filter'}
+                    onClick={() => { setActiveTab('ai-filter'); setIsSidebarOpen(false); }}
+                    locked={!access.aiFilter}
+                    lockedHint={premiumLockHint}
+                  />
 
                   <SectionLabel>{t('tools')}</SectionLabel>
                   <SidebarItem 
@@ -8674,55 +8921,63 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                 active={activeTab === 'candidates'} 
                 onClick={() => setActiveTab('candidates')} 
               />
-              {/* Premium and Corporate. Gratuit does not include the AI
-                  filter, and this menu offered it to everyone. */}
-              {(recruiterTier === 'paid' || recruiterTier === 'corporate') && (
-                <SidebarItem
-                  icon={Cpu}
-                  label={lt('AI filter', 'Filtre IA', 'فلتر الذكاء الاصطناعي')}
-                  active={activeTab === 'ai-filter'}
-                  onClick={() => setActiveTab('ai-filter')}
-                />
-              )}
+              {/* Shown to every plan, locked below Annonces. */}
+              <SidebarItem
+                icon={Cpu}
+                label={lt('AI filter', 'Filtre IA', 'فلتر الذكاء الاصطناعي')}
+                active={activeTab === 'ai-filter'}
+                onClick={() => setActiveTab('ai-filter')}
+                locked={!access.aiFilter}
+                lockedHint={premiumLockHint}
+              />
 
-              {/* Corporate. These five pages exist and the mobile drawer has
-                  always linked them, but this menu never did — so a Corporate
-                  customer on a laptop could not reach what they pay for. */}
-              {recruiterTier === 'corporate' && (
-                <>
-                  <SectionLabel>Corporate</SectionLabel>
-                  <SidebarItem
-                    icon={BookOpen}
-                    label={lt('CV directory', 'Répertoire CV', 'دليل السير الذاتية')}
-                    active={activeTab === 'repertoire-cv'}
-                    onClick={() => setActiveTab('repertoire-cv')}
-                  />
-                  <SidebarItem
-                    icon={BookOpen}
-                    label={lt('CV database', 'Base de CV', 'قاعدة السير الذاتية')}
-                    active={activeTab === 'sourcing-ia'}
-                    onClick={() => setActiveTab('sourcing-ia')}
-                  />
-                  <SidebarItem
-                    icon={Volume2}
-                    label={lt('Oral presentations', 'Présentations orales', 'العروض الشفهية')}
-                    active={activeTab === 'oral-results'}
-                    onClick={() => setActiveTab('oral-results')}
-                  />
-                  <SidebarItem
-                    icon={Award}
-                    label={lt('Quiz results', 'Résultats Quiz', 'نتائج الاختبارات')}
-                    active={activeTab === 'quiz-results'}
-                    onClick={() => setActiveTab('quiz-results')}
-                  />
-                  <SidebarItem
-                    icon={Star}
-                    label={lt('Shortlist', 'Préselection', 'الانتقاء المسبق')}
-                    active={activeTab === 'preselected'}
-                    onClick={() => setActiveTab('preselected')}
-                  />
-                </>
-              )}
+              {/* Corporate. Shown to every plan and padlocked without it,
+                  the way the mobile drawer already did it. Hidden entirely,
+                  this menu told a Free or Annonces customer on a laptop that
+                  these five pages did not exist — which is a strange way to
+                  sell them. The pages themselves refuse the plan too, and so
+                  does the server behind each one. */}
+              <SectionLabel>Corporate</SectionLabel>
+              <SidebarItem
+                icon={BookOpen}
+                label={lt('CV directory', 'Répertoire CV', 'دليل السير الذاتية')}
+                active={activeTab === 'repertoire-cv'}
+                onClick={() => setActiveTab('repertoire-cv')}
+                locked={!access.repertoireCv}
+                lockedHint={corporateLockHint}
+              />
+              <SidebarItem
+                icon={BookOpen}
+                label={lt('CV database', 'Base de CV', 'قاعدة السير الذاتية')}
+                active={activeTab === 'sourcing-ia'}
+                onClick={() => setActiveTab('sourcing-ia')}
+                locked={!access.sourcingIA}
+                lockedHint={corporateLockHint}
+              />
+              <SidebarItem
+                icon={Volume2}
+                label={lt('Oral presentations', 'Présentations orales', 'العروض الشفهية')}
+                active={activeTab === 'oral-results'}
+                onClick={() => setActiveTab('oral-results')}
+                locked={!access.oralPresentation}
+                lockedHint={corporateLockHint}
+              />
+              <SidebarItem
+                icon={Award}
+                label={lt('Quiz results', 'Résultats Quiz', 'نتائج الاختبارات')}
+                active={activeTab === 'quiz-results'}
+                onClick={() => setActiveTab('quiz-results')}
+                locked={!access.preselection}
+                lockedHint={corporateLockHint}
+              />
+              <SidebarItem
+                icon={Star}
+                label={lt('Shortlist', 'Préselection', 'الانتقاء المسبق')}
+                active={activeTab === 'preselected'}
+                onClick={() => setActiveTab('preselected')}
+                locked={!access.preselection}
+                lockedHint={corporateLockHint}
+              />
               <SectionLabel>{t('tools')}</SectionLabel>
               <SidebarItem 
                 icon={PlusCircle} 
@@ -9242,11 +9497,16 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
                         <FileText size={16} className="text-[#F68D58] shrink-0" />
                         {lt('Job description', 'Description du poste', 'وصف المنصب')}
                       </h4>
-                      {/* whitespace-pre-line keeps the recruiter's own line
-                          breaks; break-words handles the word that has none. */}
-                      <p className="text-gray-600 leading-relaxed text-base sm:text-lg font-medium whitespace-pre-line break-words">
-                        {selectedJob.description}
-                      </p>
+                      {/* Formatted when the offer has a document, and the
+                          recruiter's own line breaks when it does not —
+                          RichTextView picks, so an offer from before the
+                          editor reads exactly as it always did. */}
+                      <RichTextView
+                        rich={selectedJob.descriptionRich}
+                        plain={selectedJob.description}
+                        isRTL={isRTL}
+                        className="text-gray-600 text-base sm:text-lg font-medium break-words"
+                      />
                     </section>
 
                     {selectedJob.requirements?.length > 0 && (
@@ -9425,6 +9685,119 @@ async function generatePDFDirectly(elementId: string, filename: string): Promise
           </div>
         )}
       </AnimatePresence>
+      {/* Accept / refuse a candidature.
+          Both send an e-mail the candidate cannot un-read, so neither is a
+          one-click action. The refusal also offers a reason, which is stored
+          on the application for the company and is deliberately not in the
+          message that goes out. */}
+      <AnimatePresence>
+        {decision && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 sm:p-6">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-[#0B1E3D]/60 backdrop-blur-sm"
+              onClick={() => !decisionSaving && setDecision(null)}
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 20 }}
+              role="dialog"
+              aria-modal="true"
+              className={`bg-white w-full max-w-lg rounded-[2.5rem] shadow-2xl relative z-10 overflow-hidden border border-white/20 p-6 sm:p-9 ${isRTL ? 'text-right' : ''}`}
+            >
+              <div
+                className={`w-16 h-16 rounded-3xl flex items-center justify-center mb-6 shadow-inner ${
+                  decision.kind === 'ACCEPTED'
+                    ? 'bg-emerald-50 text-emerald-500'
+                    : 'bg-red-50 text-red-500'
+                } ${isRTL ? 'ml-auto' : ''}`}
+              >
+                {decision.kind === 'ACCEPTED' ? <CheckCircle2 size={32} strokeWidth={1.75} /> : <XCircle size={32} strokeWidth={1.75} />}
+              </div>
+
+              <h3 className="text-2xl font-display font-black text-[#173E7D] mb-3 tracking-tighter">
+                {decision.kind === 'ACCEPTED'
+                  ? lt('Accept this candidate?', 'Retenir cette candidature ?', 'قبول هذا الترشح؟')
+                  : lt('Reject this candidate?', 'Refuser cette candidature ?', 'رفض هذا الترشح؟')}
+              </h3>
+
+              <p className="text-sm text-gray-500 font-medium leading-relaxed mb-2">
+                {decision.kind === 'ACCEPTED'
+                  ? lt(
+                      `${decision.candidate?.name} will be e-mailed to say their application was retained and that you wish to continue the process.`,
+                      `${decision.candidate?.name} recevra un e-mail l'informant que sa candidature a été retenue et que vous souhaitez poursuivre le processus.`,
+                      `سيتلقى ${decision.candidate?.name} بريدًا إلكترونيًا يُعلمه بقبول ترشحه ورغبتكم في مواصلة المسار.`
+                    )
+                  : lt(
+                      `${decision.candidate?.name} will be e-mailed a courteous rejection. No reason, score or analysis is included.`,
+                      `${decision.candidate?.name} recevra un e-mail de refus courtois. Aucun motif, score ou analyse n'y figure.`,
+                      `سيتلقى ${decision.candidate?.name} بريد اعتذار مهذب. لا يتضمن أي سبب أو درجة أو تحليل.`
+                    )}
+              </p>
+              <p className="text-[11px] text-gray-400 font-bold mb-6">
+                {lt(
+                  'The e-mail is sent once. Repeating this does not send it again.',
+                  "L'e-mail n'est envoyé qu'une fois. Répéter l'opération ne le renvoie pas.",
+                  'يُرسَل البريد مرة واحدة فقط. تكرار العملية لا يعيد إرساله.'
+                )}
+              </p>
+
+              {decision.kind === 'REJECTED' && (
+                <div className="mb-8 space-y-2">
+                  <label className="text-[10px] font-black text-[#173E7D] uppercase tracking-widest">
+                    {lt('Internal reason (optional)', 'Motif interne (facultatif)', 'سبب داخلي (اختياري)')}
+                  </label>
+                  <textarea
+                    value={decisionReason}
+                    onChange={(e) => setDecisionReason(e.target.value)}
+                    rows={3}
+                    dir="auto"
+                    maxLength={2000}
+                    placeholder={lt(
+                      'For your records. Never sent to the candidate.',
+                      "Pour vos archives. Jamais transmis au candidat.",
+                      'لسجلاتكم. لا يُرسل إلى المرشح أبدًا.'
+                    )}
+                    className="w-full px-5 py-3.5 rounded-2xl border border-gray-100 bg-gray-50/50 text-sm font-medium outline-none focus:border-[#173E7D] transition-colors resize-none"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-3">
+                <button
+                  onClick={confirmDecision}
+                  disabled={decisionSaving}
+                  className={`flex-1 py-4 rounded-2xl font-black text-[11px] uppercase tracking-[0.2em] text-white transition-all shadow-xl disabled:opacity-60 disabled:cursor-wait flex items-center justify-center gap-2 ${
+                    decision.kind === 'ACCEPTED'
+                      ? 'bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/20'
+                      : 'bg-red-500 hover:bg-red-600 shadow-red-500/20'
+                  }`}
+                >
+                  {decisionSaving && (
+                    <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                  )}
+                  {decisionSaving
+                    ? lt('Sending…', 'Envoi…', 'جارٍ الإرسال…')
+                    : decision.kind === 'ACCEPTED'
+                      ? lt('Accept and notify', 'Retenir et informer', 'قبول وإبلاغ')
+                      : lt('Reject and notify', 'Refuser et informer', 'رفض وإبلاغ')}
+                </button>
+                <button
+                  onClick={() => setDecision(null)}
+                  disabled={decisionSaving}
+                  className="flex-1 py-4 bg-white text-gray-400 border border-gray-200 rounded-2xl font-black text-[11px] uppercase tracking-[0.2em] hover:bg-gray-50 transition-all disabled:opacity-60"
+                >
+                  {lt('Cancel', 'Annuler', 'إلغاء')}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
     </div>
   );
 }

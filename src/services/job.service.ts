@@ -1,9 +1,20 @@
 import api from "./api";
+import type { RichDoc } from "../types/richText";
 
 export interface PublicJob {
   id: string;
   title: string;
+  /** The plain-text rendition. Always present; the fallback for rendering. */
   description: string;
+  /**
+   * The formatted description, when the offer has one.
+   *
+   * Typed as unknown on purpose: it arrives as Json and every offer written
+   * before the editor existed has null here. isRichDoc() in
+   * src/types/richText.ts is what turns it into something renderable, and
+   * anything it refuses falls back to `description`.
+   */
+  descriptionRich?: unknown;
   location: string;
   wilaya?: string | null;
   type: string;
@@ -51,7 +62,16 @@ export type ExperienceLevel = "INTERN" | "JUNIOR" | "MID" | "SENIOR" | "LEAD" | 
 
 export interface CreateJobPayload {
   title: string;
+  /**
+   * The plain text.
+   *
+   * Ignored by the server when `descriptionRich` is sent, which derives it
+   * instead — one description cannot be allowed to read differently to a
+   * visitor and to the matching engine.
+   */
   description: string;
+  /** The formatted description. Null clears it back to plain text. */
+  descriptionRich?: RichDoc | null;
   location: string;
   wilaya?: string;
   country?: string;

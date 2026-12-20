@@ -50,12 +50,35 @@ export default function AIQuiz() {
   async function handleSubmit() {
     if (!quiz) return;
 
+    /* Every question, with something in it.
+     *
+     * The server refuses an incomplete submission outright, which is the
+     * rule; this is so the candidate is not told after the fact which
+     * question they missed. A blank answer used to be sent as an empty
+     * string, scored as an answer, and counted towards a completed quiz.
+     */
+    const missing = quiz.questions
+      .map((q, i) => ({ order: q.order ?? i + 1, index: i, filled: !!answers[q.id]?.trim() }))
+      .filter((q) => !q.filled);
+
+    if (missing.length) {
+      setError(
+        missing.length === 1
+          ? `La question ${missing[0].order} est sans réponse. Les cinq questions sont obligatoires.`
+          : `Questions sans réponse : ${missing.map((m) => m.order).join(', ')}. Les cinq questions sont obligatoires.`
+      );
+      // Taken to the first gap rather than left to hunt for it.
+      setCurrentIndex(missing[0].index);
+      return;
+    }
+
     try {
       setSubmitting(true);
+      setError(null);
 
       const payload = quiz.questions.map((q) => ({
         questionId: q.id,
-        answer: answers[q.id] || "",
+        answer: (answers[q.id] ?? "").trim(),
       }));
 
       await quizService.submitQuiz(payload);
@@ -260,13 +283,49 @@ export default function AIQuiz() {
             {answeredCount}/{questions.length} répondu(es)
           </span>
         </div>
+        {/* Progress by answers given, not by how far the candidate has
+            scrolled. The bar used to fill as they paged through, so it read
+            100% on the last question with nothing typed in any of them. */}
         <div className="w-full h-3 rounded-full bg-gray-200 mt-5 overflow-hidden">
           <div
             className="h-full bg-[#173E7D] transition-all duration-500"
             style={{
-              width: `${((currentIndex + 1) / questions.length) * 100}%`,
+              width: `${(answeredCount / questions.length) * 100}%`,
             }}
           />
+        </div>
+
+        {/* Which ones are still empty, and a way straight to them. All five
+            are required, so "which are missing" is the only thing the
+            candidate needs to know at this point. */}
+        <div className="flex flex-wrap items-center gap-2 mt-5">
+          {questions.map((q, i) => {
+            const filled = !!answers[q.id]?.trim();
+            return (
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => setCurrentIndex(i)}
+                aria-current={i === currentIndex || undefined}
+                aria-label={`Question ${i + 1}${filled ? '' : ' — sans réponse'}`}
+                title={filled ? `Question ${i + 1} — répondue` : `Question ${i + 1} — sans réponse`}
+                className={`w-9 h-9 rounded-xl text-xs font-black transition-all ${
+                  i === currentIndex ? 'ring-2 ring-[#173E7D] ring-offset-2' : ''
+                } ${
+                  filled
+                    ? 'bg-[#173E7D] text-white'
+                    : 'bg-amber-50 text-amber-600 border border-amber-200'
+                }`}
+              >
+                {i + 1}
+              </button>
+            );
+          })}
+          {answeredCount < questions.length && (
+            <span className="text-xs font-bold text-amber-600 ms-1">
+              {questions.length - answeredCount} question(s) sans réponse
+            </span>
+          )}
         </div>
       </div>
 
@@ -290,8 +349,14 @@ export default function AIQuiz() {
             }))
           }
           rows={6}
+          dir="auto"
+          aria-required="true"
           placeholder="Tapez votre réponse ici..."
-          className="mt-6 w-full rounded-2xl border-2 border-gray-200 p-5 text-lg focus:border-[#173E7D] focus:outline-none resize-none"
+          /* Amber while empty, so an unanswered question looks unanswered on
+             the question itself and not only in the counter above. */
+          className={`mt-6 w-full rounded-2xl border-2 p-5 text-lg focus:border-[#173E7D] focus:outline-none resize-none ${
+            answers[currentQuestion.id]?.trim() ? 'border-gray-200' : 'border-amber-200 bg-amber-50/30'
+          }`}
         />
       </div>
 
@@ -319,8 +384,19 @@ export default function AIQuiz() {
           ) : (
             <button
               onClick={handleSubmit}
+              /* Not disabled when answers are missing: a dead button tells
+                 the candidate nothing, where pressing it names the questions
+                 and jumps to the first one. Only the in-flight send disables
+                 it, to stop a double submission. */
               disabled={submitting}
-              className="flex items-center gap-3 px-8 py-3 rounded-xl bg-green-600 text-white font-bold disabled:opacity-60"
+              title={
+                answeredCount < questions.length
+                  ? `${questions.length - answeredCount} question(s) sans réponse`
+                  : undefined
+              }
+              className={`flex items-center gap-3 px-8 py-3 rounded-xl font-bold text-white disabled:opacity-60 ${
+                answeredCount < questions.length ? 'bg-gray-400' : 'bg-green-600'
+              }`}
             >
               {submitting ? (
                 <Loader2 size={20} className="animate-spin" />

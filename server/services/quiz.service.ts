@@ -129,16 +129,46 @@ class QuizService {
 
     const questionIds = new Set(quiz.questions.map((q) => q.id));
 
+    /* Every question, once, with something written in it.
+     *
+     * Counting the answers was not enough on its own. Five answers to the
+     * same question passed the count, as did five blank strings — both
+     * reached the evaluator, which scored the emptiness and let the
+     * candidate through with a completed quiz they had not taken. The
+     * employer requiring this quiz is relying on it meaning something.
+     *
+     * Checked here, not only in the quiz screen: the screen disables its
+     * submit button, which is a courtesy, and this refuses the request,
+     * which is the rule. A candidate posting to /quiz/submit directly gets
+     * the same answer.
+     */
+    const seen = new Set<string>();
+
     for (const a of answers) {
-      if (!questionIds.has(a.questionId)) {
+      if (!a || !questionIds.has(a.questionId)) {
         throw new AppError("Invalid question in submission.", 400);
+      }
+
+      if (seen.has(a.questionId)) {
+        throw new AppError("The same question was answered twice.", 400);
+      }
+      seen.add(a.questionId);
+
+      if (typeof a.answer !== "string" || !a.answer.trim()) {
+        const question = quiz.questions.find((q) => q.id === a.questionId);
+        throw new AppError(
+          `Question ${question?.order ?? "?"} is unanswered. Every question must be answered.`,
+          400,
+          "QUIZ_INCOMPLETE"
+        );
       }
     }
 
-    if (answers.length !== quiz.questions.length) {
+    if (seen.size !== quiz.questions.length) {
       throw new AppError(
         `All ${quiz.questions.length} questions must be answered.`,
-        400
+        400,
+        "QUIZ_INCOMPLETE"
       );
     }
 
@@ -146,8 +176,9 @@ class QuizService {
     const evaluated = await Promise.all(
       answers.map(async (a) => {
         const question = quiz.questions.find((q) => q.id === a.questionId)!;
-        const result = await evaluateAnswer(question.question, a.answer);
-        return { ...a, ...result };
+        const answer = a.answer.trim();
+        const result = await evaluateAnswer(question.question, answer);
+        return { ...a, answer, ...result };
       })
     );
 
@@ -335,9 +366,48 @@ class QuizService {
     const [items, total] = await prisma.$transaction([
       prisma.quizAttempt.findMany({
         where,
-        include: {
-          answers: true,
-          candidate: { include: { candidateProfile: true } },
+        /* Selected, not `include`d.
+         *
+         * `candidate: { include: { candidateProfile: true } }` returned the
+         * whole User row — the bcrypt hash included — to every Corporate
+         * recruiter who opened this screen. The quiz list needs a name, an
+         * address and where they are; it does not need the password.
+         *
+         * The quiz's own question count comes with it, because "3 of 5
+         * answered" cannot be worked out from the answers alone. */
+        select: {
+          id: true,
+          aiScore: true,
+          recruiterScore: true,
+          submittedAt: true,
+          createdAt: true,
+          answers: {
+            select: { id: true, questionId: true, answer: true, aiScore: true },
+          },
+          quiz: {
+            select: {
+              status: true,
+              generatedAt: true,
+              submittedAt: true,
+              _count: { select: { questions: true } },
+            },
+          },
+          candidate: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              candidateProfile: {
+                select: {
+                  id: true,
+                  currentJobTitle: true,
+                  city: true,
+                  wilaya: true,
+                },
+              },
+            },
+          },
         },
         skip,
         take: limit,

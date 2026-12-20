@@ -31,7 +31,15 @@ export interface QuizCandidate {
   questionsAnswered: number;
   totalQuestions: number;
 
-  duration: number;
+  /**
+   * Minutes spent on the quiz, when that is known.
+   *
+   * Optional because for most attempts it is not. QuizAttempt records when
+   * the answers arrived and nothing about when the candidate started, so
+   * there is no elapsed time to report — and "0 min" against a real
+   * submission is a wrong number rather than a missing one.
+   */
+  duration?: number | null;
 
   aiScore?: number;
 
@@ -216,8 +224,8 @@ const QuizResults: React.FC<
         case "duration":
           data.sort(
             (a, b) =>
-              a.duration -
-              b.duration
+              (a.duration ?? Number.MAX_SAFE_INTEGER) -
+              (b.duration ?? Number.MAX_SAFE_INTEGER)
           );
           break;
 
@@ -740,7 +748,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                       <td className="px-6 py-5">
 
-                        {candidate.duration} min
+                        {candidate.duration == null ? '—' : `${candidate.duration} min`}
 
                       </td>
 
@@ -885,7 +893,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
 
                     <InfoItem
                       label="Durée"
-                      value={`${candidate.duration} min`}
+                      value={candidate.duration == null ? '—' : `${candidate.duration} min`}
                     />
 
                     <InfoItem

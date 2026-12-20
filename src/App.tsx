@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Logo from './components/Logo';
 import Logo2 from './components/Logo2';
+import RichTextView from './components/RichTextView';
 import ContactFormDesign from './components/ContactFormDesign';
 import ContactForm from './components/ContactForm';
 import { ArrowLeft, Check, Sparkles, Crown, LayoutDashboard } from 'lucide-react';
@@ -271,7 +272,12 @@ export default function App() {
       color: 'bg-blue-50 text-blue-600',
       featured: job.featured,
       publishedAt: job.publishedAt ?? job.createdAt ?? null,
+      /* The plain text, for the card and the spotlight: both clamp the
+         description to two or three lines, and clamping a stack of headings
+         and lists produces a shape, not a summary. The full offer below
+         renders the formatted version. */
       description: job.description,
+      descriptionRich: job.descriptionRich,
       // The Job model has no free-form tag list; the sector is the one real
       // classification available, so the card shows that instead of inventing
       // requirements.
@@ -487,7 +493,35 @@ export default function App() {
         setTimeout(() => setShareNotice(null), 3500);
       }
     } catch (err) {
-      const detail = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      const body = (err as { response?: { data?: { message?: string; code?: string } } })?.response?.data;
+      const detail = body?.message;
+
+      /* A Corporate employer requires the quiz first.
+       *
+       * The landing page has no quiz of its own, so the notice alone left the
+       * candidate holding an instruction they could not follow — the quiz
+       * lives in the dashboard. Sent there instead, through the ?tab= the
+       * dashboard already reads on mount.
+       *
+       * The offer dialog is closed and a /jobs/:id path cleaned up first, so
+       * coming back from the quiz does not land on a half-open apply form.
+       */
+      if (body?.code === 'QUIZ_REQUIRED') {
+        setSelectedJob(null);
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', 'ai-quiz');
+        window.history.replaceState({}, '', `/${url.search}`);
+        setShareNotice(
+          detail ||
+            (language === 'ar'
+              ? 'يطلب صاحب العمل اجتياز الاختبار قبل الترشح.'
+              : "L'employeur demande de passer le quiz avant de postuler.")
+        );
+        setTimeout(() => setShareNotice(null), 8000);
+        setView('dashboard');
+        return;
+      }
+
       setShareNotice(
         detail ||
           (language === 'ar'
@@ -2380,11 +2414,12 @@ export default function App() {
               <form onSubmit={handleApply} className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-5 sm:p-10 space-y-6">
                 {/* The offer itself, so the decision can be made here rather
                     than from the card's two-line excerpt. */}
-                {selectedJob.description && (
-                  <p className="text-gray-600 leading-relaxed whitespace-pre-line break-words">
-                    {selectedJob.description}
-                  </p>
-                )}
+                <RichTextView
+                  rich={selectedJob.descriptionRich}
+                  plain={selectedJob.description}
+                  isRTL={language === 'ar'}
+                  className="text-gray-600 break-words"
+                />
 
                 <div className="flex flex-wrap gap-2">
                   {selectedJob.type && (

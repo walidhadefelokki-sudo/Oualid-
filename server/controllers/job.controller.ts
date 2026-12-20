@@ -1,7 +1,9 @@
 import { Request, Response, NextFunction } from "express";
 import crypto from "crypto";
+import { Prisma } from "@prisma/client";
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
+import { parseRichDescription, RichTextError } from "../utils/richText";
 import { sendJobMatchEmail, sendJobPublishedEmail, deliverEmail } from "../utils/email";
 import { notifyJobMatch } from "../services/notification.service";
 import { consumePosting } from "../services/postingQuota.service";
@@ -262,6 +264,7 @@ export const createJob = async (req: Request, res: Response, next: NextFunction)
     const {
       title,
       description,
+      descriptionRich,
       location,
       wilaya,
       country,
@@ -276,7 +279,24 @@ export const createJob = async (req: Request, res: Response, next: NextFunction)
       featured,
     } = req.body;
 
-    if (!title || !description || !location || !type || !experienceLevel) {
+    /* The formatted description, if the editor sent one.
+     *
+     * Validated before anything else is touched, and the plain text derived
+     * from it here rather than taken from the request: `description` is what
+     * the AI analysis, the search index and the e-mails read, and letting the
+     * browser send both halves separately would allow an advert that reads one
+     * way on the page and another to the matching engine. */
+    let rich;
+    try {
+      rich = parseRichDescription(descriptionRich);
+    } catch (err) {
+      if (err instanceof RichTextError) return next(new AppError(err.message, 400));
+      throw err;
+    }
+
+    const descriptionText = rich ? rich.plainText : description;
+
+    if (!title || !descriptionText || !location || !type || !experienceLevel) {
       return next(new AppError("title, description, location, type and experienceLevel are required", 400));
     }
 
@@ -309,7 +329,8 @@ export const createJob = async (req: Request, res: Response, next: NextFunction)
       data: {
         title,
         slug: slugify(title),
-        description,
+        description: descriptionText,
+        descriptionRich: rich ? rich.doc : undefined,
         location,
         wilaya,
         country,
@@ -413,6 +434,7 @@ export const updateJob = async (req: Request, res: Response, next: NextFunction)
     const {
       title,
       description,
+      descriptionRich,
       location,
       wilaya,
       country,
@@ -428,6 +450,23 @@ export const updateJob = async (req: Request, res: Response, next: NextFunction)
       categoryId,
       featured,
     } = req.body;
+
+    /* Three cases, and they are different on purpose.
+     *
+     *   a document  -> store it, and derive `description` from it
+     *   null        -> the recruiter went back to plain text; clear the
+     *                  column so the offer renders from `description` again
+     *   not sent    -> a PATCH about something else entirely (status,
+     *                  featured). Leave both columns alone. */
+    let rich;
+    try {
+      rich = parseRichDescription(descriptionRich);
+    } catch (err) {
+      if (err instanceof RichTextError) return next(new AppError(err.message, 400));
+      throw err;
+    }
+
+    const clearingRich = descriptionRich === null;
 
     // "À la une" is a paid placement, so promoting an existing job goes
     // through the same plan rules as creating one — otherwise a FREE
@@ -463,7 +502,8 @@ export const updateJob = async (req: Request, res: Response, next: NextFunction)
       where: { id: req.params.id },
       data: {
         title,
-        description,
+        description: rich ? rich.plainText : description,
+        descriptionRich: rich ? rich.doc : clearingRich ? Prisma.DbNull : undefined,
         location,
         wilaya,
         country,

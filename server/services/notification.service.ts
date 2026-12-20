@@ -84,6 +84,12 @@ const statusNotification = (
         message: `${company} souhaite vous rencontrer pour le poste de « ${jobTitle} ».`,
         type: NotificationType.SUCCESS,
       };
+    case "ACCEPTED":
+      return {
+        title: "Votre candidature a été retenue !",
+        message: `${company} souhaite poursuivre le processus de recrutement avec vous pour le poste de « ${jobTitle} ».`,
+        type: NotificationType.SUCCESS,
+      };
     case "HIRED":
       return {
         title: "Félicitations, vous êtes recruté(e) !",

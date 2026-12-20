@@ -87,11 +87,21 @@ enum JobStatus {
   ARCHIVED
 }
 
+/// How the accept/reject notification to the candidate ended up.
+enum DecisionEmailStatus {
+  SENT
+  FAILED
+}
+
 enum ApplicationStatus {
   PENDING
   REVIEWING
   SHORTLISTED
   INTERVIEW
+  /// The employer has retained the candidate and wants to carry on with
+  /// them. Distinct from HIRED, which is the end of the process: the
+  /// acceptance e-mail promises to continue, not a contract.
+  ACCEPTED
   HIRED
   REJECTED
 }
@@ -623,7 +633,24 @@ model Job {
 
   title       String
   slug        String @unique
+
+  /// The description as plain text. Still the only field the AI analysis,
+  /// the search index and the e-mails read, so nothing downstream had to
+  /// learn a new shape.
   description String
+
+  /// The same description with its structure kept: headings, lists, links.
+  ///
+  /// A separate nullable column rather than formatting inside `description`,
+  /// because every existing offer is plain text and must stay readable
+  /// untouched — an offer written before this feature simply has null here
+  /// and renders from `description` as it always did.
+  ///
+  /// Stored as the editor's own document shape, never as HTML. Nothing in
+  /// this column is ever handed to a browser as markup: it is validated
+  /// against a fixed schema on the way in and rendered as React elements on
+  /// the way out, so a recruiter cannot put a script in an offer.
+  descriptionRich Json?
 
   location String
   wilaya   String?
@@ -698,6 +725,29 @@ model Application {
   coverLetter String?
 
   status ApplicationStatus @default(PENDING)
+
+  /// Why the employer turned this candidate down, in the recruiter's own
+  /// words. Internal: it is shown on the application and never sent to the
+  /// candidate, whose rejection e-mail is deliberately reason-free.
+  rejectionReason String?
+
+  /// Which decision the candidate has already been written to about.
+  ///
+  /// This is what stops a second e-mail. A recruiter who clicks Refuser
+  /// twice, or who sets a status back and forth, must not send the same
+  /// news again — so the decision itself is recorded, not merely a
+  /// timestamp, and a send only happens when the decision is new.
+  decisionEmailFor ApplicationStatus?
+
+  /// Whether that e-mail actually left, for support to read.
+  ///
+  /// A failed send does not undo the decision — the status is the record,
+  /// the e-mail is a courtesy — so the failure has to be visible somewhere
+  /// or nobody would ever know the candidate was not told.
+  decisionEmailStatus DecisionEmailStatus?
+  decisionEmailAt     DateTime?
+  /// The provider's complaint, when there was one. Null on success.
+  decisionEmailError  String?
 
   aiScore               Float?
   quizScore             Float?

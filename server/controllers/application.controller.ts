@@ -2,9 +2,12 @@ import { Request, Response, NextFunction } from "express";
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
 import aiAnalysisService from "../services/aiAnalysis.service";
+import { ApplicationStatus } from "@prisma/client";
 import {
   sendApplicationSentEmail,
   sendNewApplicationEmail,
+  sendApplicationAcceptedEmail,
+  sendApplicationRejectedEmail,
   deliverEmail,
 } from "../utils/email";
 import {
@@ -13,6 +16,7 @@ import {
 } from "../services/notification.service";
 import { searchCvDirectory } from "../services/cvDirectory.service";
 import { companyMemberUserIds, recruiterTeamIds } from "../utils/companyScope";
+import { getRecruiterPlan } from "../middleware/tier.middleware";
 
 export const applyToJob = async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -331,6 +335,22 @@ export const getJobApplications = async (req: Request, res: Response, next: Next
       orderBy: { appliedAt: 'desc' },
     });
 
+    /* Quiz answers and oral presentations are Corporate features.
+     *
+     * They were attached to every applicant for every recruiter, whatever
+     * the plan — so a FREE account could read the assessment it does not pay
+     * for simply by opening an offer's applicants, while /quiz/recruiter and
+     * the oral presentation routes refused the same data at the front door.
+     * The padlocks in the dashboard were drawn over a response that already
+     * contained the answer.
+     *
+     * Resolved from the company, never from anything the caller sent; an
+     * administrator is let through as everywhere else.
+     */
+    const plan =
+      req.user!.role === "ADMIN" ? "CORPORATE" : await getRecruiterPlan(req.user!.id);
+    const corporate = plan === "CORPORATE";
+
     // Quiz + oral presentation are candidate-level (not application-level),
     // so fetch them per unique candidate and attach.
     const candidateIds = [...new Set(applications.map((a) => a.candidateId))];
@@ -338,16 +358,20 @@ export const getJobApplications = async (req: Request, res: Response, next: Next
       ...new Set(applications.map((a) => a.candidate.userId)),
     ];
 
-    const [quizzes, presentations] = await Promise.all([
-      prisma.quiz.findMany({
-        where: { candidateId: { in: candidateUserIds } },
-        include: { attempt: true },
-      }),
-      prisma.oralPresentation.findMany({
-        where: { candidateId: { in: candidateIds } },
-        include: { video: true },
-      }),
-    ]);
+    const [quizzes, presentations] = corporate
+      ? await Promise.all([
+          prisma.quiz.findMany({
+            where: { candidateId: { in: candidateUserIds } },
+            include: { attempt: true },
+          }),
+          prisma.oralPresentation.findMany({
+            where: { candidateId: { in: candidateIds } },
+            include: { video: true },
+          }),
+        ])
+      : // Not fetched at all rather than fetched and stripped: the cheapest
+        // way to not leak something is to not have it.
+        [[], []];
 
     const quizByUserId = new Map(quizzes.map((q) => [q.candidateId, q]));
     const presentationByCandidateId = new Map(
@@ -378,10 +402,39 @@ export const getJobApplications = async (req: Request, res: Response, next: Next
   }
 };
 
+/**
+ * The statuses a recruiter may set, and nothing else.
+ *
+ * `status` came straight off the request body into prisma.update, so a typo
+ * surfaced as a Prisma exception and a 500. Checked against the enum here so
+ * a bad value is a 400 that names what went wrong.
+ */
+const SETTABLE_STATUSES = [
+  "PENDING",
+  "REVIEWING",
+  "SHORTLISTED",
+  "INTERVIEW",
+  "ACCEPTED",
+  "HIRED",
+  "REJECTED",
+] as const satisfies readonly ApplicationStatus[];
+
+/** The two decisions the candidate is written to about. */
+const DECISION_STATUSES: ApplicationStatus[] = ["ACCEPTED", "REJECTED"];
+
 export const updateApplicationStatus = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
-    const { status } = req.body;
+    const { status, rejectionReason } = req.body;
+
+    if (!SETTABLE_STATUSES.includes(status)) {
+      return next(
+        new AppError(
+          `status must be one of: ${SETTABLE_STATUSES.join(", ")}`,
+          400
+        )
+      );
+    }
 
     const application = await prisma.application.findUnique({
       where: { id },
@@ -392,7 +445,22 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
             company: { select: { name: true } },
           },
         },
-        candidate: { select: { userId: true } },
+        /* The candidate's own address and name, to write to them. Selected
+         * rather than the whole User row: this handler has no business with
+         * the password hash, and `user: true` would fetch it. */
+        candidate: {
+          select: {
+            userId: true,
+            user: {
+              select: {
+                email: true,
+                firstName: true,
+                status: true,
+                deletedAt: true,
+              },
+            },
+          },
+        },
       },
     });
 
@@ -400,15 +468,74 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
 
     // Shared across the company: a colleague should be able to move a
     // candidate forward without waiting for whoever posted the offer.
+    //
+    // This is also what stops one company deciding another's applications —
+    // the id in the URL is the only thing the caller controls, and an
+    // application belonging to someone else fails here.
     const teamIds = await recruiterTeamIds(req.user!.id);
 
     if (!teamIds.includes(application.job.recruiterId) && req.user!.role !== 'ADMIN') {
       return next(new AppError("Unauthorized", 403));
     }
 
-    const updatedApplication = await prisma.application.update({
-      where: { id },
-      data: { status },
+    /* Is this decision new?
+     *
+     * Read before the write, from the row as it stands. A recruiter who
+     * clicks Refuser twice, or who sets a status back and forth, must not
+     * send the same news to the candidate again — so what has already been
+     * written about is what decides, not whether the status is changing.
+     *
+     * `decisionEmailFor` records the decision rather than a timestamp for
+     * exactly this reason: accept → reject is two pieces of news and gets two
+     * e-mails, where reject → reject is one and gets one.
+     */
+    const isDecision = DECISION_STATUSES.includes(status);
+    const alreadyTold = application.decisionEmailFor === status;
+    const shouldNotify = isDecision && !alreadyTold;
+
+    /* The reason the employer gives, kept internal.
+     *
+     * Only recorded alongside a rejection, and never sent: see the note on
+     * sendApplicationRejectedEmail. Cleared when the candidate is accepted,
+     * so a reason left over from an earlier refusal does not sit on an
+     * application that was then retained.
+     */
+    const reason =
+      typeof rejectionReason === "string" ? rejectionReason.trim().slice(0, 2000) : undefined;
+
+    /* One transaction for the decision itself.
+     *
+     * The status, the reason and the fact that a notification is now owed
+     * are one fact about this application, and a crash between them would
+     * leave a candidate either rejected with no record of why or told twice.
+     * `decisionEmailFor` is claimed here, before the send — so two recruiters
+     * clicking at the same moment produce one e-mail, because the second
+     * transaction sees the first's claim.
+     */
+    const updatedApplication = await prisma.$transaction(async (tx) => {
+      const updated = await tx.application.update({
+        where: { id },
+        data: {
+          status,
+          ...(status === "REJECTED" && reason !== undefined
+            ? { rejectionReason: reason || null }
+            : {}),
+          ...(status === "ACCEPTED" ? { rejectionReason: null } : {}),
+          ...(shouldNotify
+            ? {
+                decisionEmailFor: status,
+                // Cleared, not set: the send has not happened yet. Left as
+                // null, a row says "owed, outcome unknown", which is what it
+                // is until the lines below write the answer.
+                decisionEmailStatus: null,
+                decisionEmailAt: null,
+                decisionEmailError: null,
+              }
+            : {}),
+        },
+      });
+
+      return updated;
     });
 
     // Only on an actual change: re-saving the same status should not notify
@@ -423,9 +550,94 @@ export const updateApplicationStatus = async (req: Request, res: Response, next:
       });
     }
 
+    /* Now the e-mail, and only now.
+     *
+     * After the transaction, never inside it: a mail server that takes four
+     * seconds would otherwise hold a write lock on the row for four seconds,
+     * and a send that succeeded while the transaction later rolled back would
+     * have told the candidate something the database then denied.
+     *
+     * The decision stands whatever happens here. A failure is recorded on the
+     * application and nothing is thrown — refusing the recruiter's request
+     * because a mail server was down would lose the decision they just made,
+     * which is the thing worth keeping.
+     */
+    const candidateUser = application.candidate.user;
+    const reachable =
+      !!candidateUser?.email &&
+      candidateUser.status !== "SUSPENDED" &&
+      candidateUser.status !== "DELETED" &&
+      !candidateUser.deletedAt;
+
+    if (shouldNotify && reachable) {
+      const details = {
+        firstName: candidateUser!.firstName,
+        jobTitle: application.job.title,
+        company: application.job.company?.name ?? "l'entreprise",
+      };
+
+      let sent = false;
+      let failure: string | null = null;
+
+      await deliverEmail(`Application ${status.toLowerCase()}`, async () => {
+        try {
+          sent =
+            status === "ACCEPTED"
+              ? await sendApplicationAcceptedEmail(candidateUser!.email, details)
+              : await sendApplicationRejectedEmail(candidateUser!.email, details);
+
+          // sendEmail reports a refusal by returning false rather than
+          // throwing, so "no exception" is not the same as "delivered".
+          if (!sent) failure = "The mail provider did not accept the message.";
+        } catch (err) {
+          failure = err instanceof Error ? err.message : String(err);
+        }
+      });
+
+      /* What actually happened, on the row, for support to read.
+       *
+       * deliverEmail swallows its own timeout, so neither branch above runs
+       * when the send simply never came back — which is why `sent` starting
+       * false matters: an unanswered send records as FAILED rather than as a
+       * success nobody checked.
+       */
+      await prisma.application
+        .update({
+          where: { id },
+          data: {
+            decisionEmailStatus: sent ? "SENT" : "FAILED",
+            decisionEmailAt: new Date(),
+            decisionEmailError: sent ? null : (failure ?? "Timed out."),
+          },
+        })
+        .catch((err) =>
+          console.error("Could not record the decision e-mail result:", err)
+        );
+
+      if (!sent) {
+        /* Reported to the recruiter, without failing their request.
+         *
+         * They asked to accept or reject somebody; that happened. But if the
+         * candidate was not written to, the recruiter is the only person who
+         * can follow up, and a silent success would stop them knowing. */
+        return res.status(200).json({
+          status: "success",
+          data: { application: updatedApplication },
+          emailDelivered: false,
+          message:
+            "La décision est enregistrée, mais l'e-mail au candidat n'a pas pu être envoyé.",
+        });
+      }
+    }
+
     res.status(200).json({
       status: "success",
       data: { application: updatedApplication },
+      // Present on every decision so the dashboard can tell "sent" from
+      // "nothing to send" without guessing from the status.
+      ...(isDecision
+        ? { emailDelivered: shouldNotify && reachable, alreadyNotified: alreadyTold }
+        : {}),
     });
   } catch (err) {
     next(err);

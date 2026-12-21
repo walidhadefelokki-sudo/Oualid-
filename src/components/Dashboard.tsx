@@ -9057,6 +9057,25 @@ handleAccept={handleAccept}
                 lockedHint={premiumLockHint}
               />
 
+              <SectionLabel>{t('tools')}</SectionLabel>
+              <SidebarItem 
+                icon={PlusCircle} 
+                label={t('postJob')} 
+                active={activeTab === 'post-job'} 
+                onClick={() => setActiveTab('post-job')} 
+              />
+              <SidebarItem 
+                icon={Gem} 
+                label={t('subscription')} 
+                active={activeTab === 'subscription'} 
+                onClick={() => setActiveTab('subscription')} 
+              />
+              <SidebarItem 
+                icon={Building2} 
+                label={t('companyProfile')} 
+                active={activeTab === 'profile'} 
+                onClick={() => setActiveTab('profile')} 
+              />
               {/* Corporate. Shown to every plan and padlocked without it,
                   the way the mobile drawer already did it. Hidden entirely,
                   this menu told a Free or Annonces customer on a laptop that
@@ -9103,25 +9122,6 @@ handleAccept={handleAccept}
                 onClick={() => setActiveTab('preselected')}
                 locked={!access.preselection}
                 lockedHint={corporateLockHint}
-              />
-              <SectionLabel>{t('tools')}</SectionLabel>
-              <SidebarItem 
-                icon={PlusCircle} 
-                label={t('postJob')} 
-                active={activeTab === 'post-job'} 
-                onClick={() => setActiveTab('post-job')} 
-              />
-              <SidebarItem 
-                icon={Gem} 
-                label={t('subscription')} 
-                active={activeTab === 'subscription'} 
-                onClick={() => setActiveTab('subscription')} 
-              />
-              <SidebarItem 
-                icon={Building2} 
-                label={t('companyProfile')} 
-                active={activeTab === 'profile'} 
-                onClick={() => setActiveTab('profile')} 
               />
             </>
           ) : (

@@ -488,7 +488,7 @@ const AIFilterResults: React.FC<Props> = ({
           corners were clipping the right-hand columns — the ones with the
           buttons — with no way to scroll to them. Same fix as QuizResults. */}
       {!loading && visibleCandidates.length > 0 && (
-        <div className="hidden xl:block overflow-x-auto rounded-3xl border bg-white shadow-sm">
+        <div className="hidden xl:block table-scroll rounded-3xl border bg-white shadow-sm">
 
           <table className="w-full">
 

@@ -595,7 +595,7 @@ Consultez les résultats d'évaluation, les classements et les performances des 
               column — the only one with a button in it — was cut off and
               could not be reached at all. Scrolling keeps the rounded corners
               and keeps "Voir les détails" clickable at any width. */}
-          <div className="hidden xl:block overflow-x-auto rounded-3xl border bg-white">
+          <div className="hidden xl:block table-scroll rounded-3xl border bg-white">
 
             <table className="w-full">
 

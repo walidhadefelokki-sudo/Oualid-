@@ -605,7 +605,7 @@ Essayez de modifier vos filtres.
               were clipping the right-hand columns — Statut and Actions — with
               no way to scroll to them. See QuizResults for the same fix. */}
 
-          <div className="hidden xl:block overflow-x-auto rounded-3xl border bg-white">
+          <div className="hidden xl:block table-scroll rounded-3xl border bg-white">
 
             <table className="w-full">
 

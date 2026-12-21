@@ -86,6 +86,60 @@
   }
 }
 
+/*
+ * A table that is wider than the page it sits on.
+ *
+ * The recruiter tables have seven columns and a container that is narrower
+ * than they need on a laptop. Overflow alone is not a design: the browser's
+ * default bar is thin, sits flush against the bottom border and, on a table
+ * that only just overflows, is easy to miss entirely — which reads as "the
+ * last column is broken" rather than "there is more to the right".
+ *
+ * So the bar is given a track and a thumb in the brand's own navy, tall
+ * enough to be seen and grabbed. Still `auto`, not `scroll`: a permanent
+ * bar under a table that already fits is clutter.
+ */
+@utility table-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+
+  /* Chrome and Edge.
+   *
+   * Styling ::-webkit-scrollbar is also what opts the element out of overlay
+   * scrollbars, so the bar is always drawn rather than fading in once you are
+   * already scrolling — which is the whole complaint. Naming scrollbar-width
+   * or scrollbar-color here would make Chrome ignore every rule below and go
+   * back to the hairline, so those live in the @supports block underneath,
+   * where only Firefox reads them. */
+  &::-webkit-scrollbar {
+    height: 12px;
+  }
+  &::-webkit-scrollbar-track {
+    background: rgba(23, 62, 125, 0.07);
+    border-radius: 9999px;
+    margin: 0 1.25rem;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: rgba(23, 62, 125, 0.45);
+    border-radius: 9999px;
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: rgba(23, 62, 125, 0.75);
+    background-clip: padding-box;
+  }
+}
+
+/* Firefox, which has no ::-webkit-scrollbar and needs the standard
+   properties. Scoped so Chrome never sees them; see the note above. */
+@supports not selector(::-webkit-scrollbar) {
+  .table-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(23, 62, 125, 0.45) rgba(23, 62, 125, 0.07);
+  }
+}
+
 @utility no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;

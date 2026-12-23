@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { grantPostings, setPostings } from "../services/postingQuota.service";
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
+import { hasBuiltCv } from "../utils/cvFlags";
 
 // ============================================================
 // COMPANIES / PLAN MANAGEMENT
@@ -164,17 +165,10 @@ export const getAllUsers = async (req: Request, res: Response, next: NextFunctio
     });
 
     /* cvBuilderData is the whole CV document, and it is not the admin list's
-     * business to ship it. It is reduced to a flag here, and "built one" means
-     * the CV actually has something in it — opening the builder and saving
-     * nothing leaves an empty object behind, which should not read as a CV. */
+     * business to ship it. It is reduced to a flag here — see hasBuiltCv for
+     * why an empty document is not a CV. */
     const shaped = users.map(({ candidateProfile, ...user }) => {
-      const data = candidateProfile?.cvBuilderData as Record<string, unknown> | null | undefined;
-      const builderFilled =
-        !!data &&
-        typeof data === "object" &&
-        Object.values(data).some((v) =>
-          Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== ""
-        );
+      const builderFilled = hasBuiltCv(candidateProfile?.cvBuilderData);
 
       return {
         ...user,

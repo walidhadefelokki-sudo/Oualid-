@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { LayoutDashboard, Building2, Users, ClipboardCheck, LogOut, Contact, Menu, X, Briefcase, CalendarDays, ShieldCheck , ListTodo, Wallet, KeyRound, RefreshCw, UserCog } from "lucide-react";
+import { LayoutDashboard, Building2, Users, UserSearch, ClipboardCheck, LogOut, Contact, Menu, X, Briefcase, CalendarDays, ShieldCheck , ListTodo, Wallet, KeyRound, RefreshCw, UserCog } from "lucide-react";
 import CrmTab from "./CrmTab";
 import UsersTab from "./UsersTab";
+import CandidatesTab from "./CandidatesTab";
 import JobsTab from "./JobsTab";
 import SchedulesTab from "./SchedulesTab";
 import FreelanceModerationTab from "./FreelanceModerationTab";
@@ -21,7 +22,7 @@ import adminService, {
   CorporatePendingApplication,
 } from "../../services/admin.service";
 
-type Tab = "overview" | "plans" | "payments" | "users" | "jobs" | "schedules" | "crm" | "preselection" | "freelance-moderation" | "team-tasks" | "admin-access" | "my-account";
+type Tab = "overview" | "plans" | "payments" | "users" | "candidates" | "jobs" | "schedules" | "crm" | "preselection" | "freelance-moderation" | "team-tasks" | "admin-access" | "my-account";
 
 /**
  * What this administrator may reach.
@@ -46,6 +47,7 @@ const TAB_SCOPE: Record<Exclude<Tab, "admin-access" | "my-account">, string> = {
   plans: "plans",
   payments: "payments",
   users: "users",
+  candidates: "candidates",
   jobs: "jobs",
   schedules: "schedules",
   crm: "crm",
@@ -138,6 +140,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ onGoHome }) => {
         {allowed("plans") && <SidebarItem icon={<Building2 size={18} />} label="Plans recruteurs" active={tab === "plans"} onClick={() => go("plans")} />}
         {allowed("payments") && <SidebarItem icon={<Wallet size={18} />} label="Paiements" active={tab === "payments"} onClick={() => go("payments")} />}
         {allowed("users") && <SidebarItem icon={<Users size={18} />} label="Comptes" active={tab === "users"} onClick={() => go("users")} />}
+        {allowed("candidates") && <SidebarItem icon={<UserSearch size={18} />} label="Candidats" active={tab === "candidates"} onClick={() => go("candidates")} />}
         {allowed("jobs") && <SidebarItem icon={<Briefcase size={18} />} label="Offres" active={tab === "jobs"} onClick={() => go("jobs")} />}
         {allowed("schedules") && <SidebarItem icon={<CalendarDays size={18} />} label="Agenda" active={tab === "schedules"} onClick={() => go("schedules")} />}
         {allowed("crm") && <SidebarItem icon={<Contact size={18} />} label="CRM" active={tab === "crm"} onClick={() => go("crm")} />}
@@ -212,6 +215,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ onGoHome }) => {
           {allowed("plans") && tab === "plans" && <PlansTab />}
           {allowed("payments") && tab === "payments" && <PaymentsTab />}
           {allowed("users") && tab === "users" && <UsersTab />}
+          {allowed("candidates") && tab === "candidates" && <CandidatesTab />}
           {allowed("jobs") && tab === "jobs" && <JobsTab />}
           {allowed("schedules") && tab === "schedules" && <SchedulesTab />}
           {allowed("crm") && tab === "crm" && <CrmTab />}

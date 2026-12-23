@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import prisma from "../utils/prisma";
 import { AppError } from "../middleware/error.middleware";
+import { hasBuiltCv } from "../utils/cvFlags";
 import {
   CvDerived,
   fromCvBuilder,
@@ -501,13 +502,7 @@ export const getUserDetail = async (req: Request, res: Response, next: NextFunct
 
     // The CV document is reduced to a flag, as in the list: it is large, and
     // whether one exists is the only part an administrator acts on.
-    const data = candidateProfile?.cvBuilderData as Record<string, unknown> | null | undefined;
-    const hasBuiltCv =
-      !!data &&
-      typeof data === "object" &&
-      Object.values(data).some((v) =>
-        Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && v !== ""
-      );
+    const builtCv = hasBuiltCv(candidateProfile?.cvBuilderData);
 
     /* What the CV knows that the profile does not.
      *
@@ -572,7 +567,7 @@ export const getUserDetail = async (req: Request, res: Response, next: NextFunct
                 ...candidateProfile,
                 cvBuilderData: undefined,
                 hasUploadedCv: Boolean(candidateProfile.resume),
-                hasBuiltCv,
+                hasBuiltCv: builtCv,
               }
             : null,
           /** Read from the CV, never written to the profile. */

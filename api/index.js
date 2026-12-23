@@ -11420,6 +11420,13 @@ import { Router as Router7 } from "express";
 
 // server/controllers/admin.controller.ts
 init_prisma();
+
+// server/utils/cvFlags.ts
+var hasBuiltCv = (cvBuilderData) => !!cvBuilderData && typeof cvBuilderData === "object" && !Array.isArray(cvBuilderData) && Object.values(cvBuilderData).some(
+  (value) => Array.isArray(value) ? value.length > 0 : value !== null && value !== void 0 && value !== ""
+);
+
+// server/controllers/admin.controller.ts
 var getAllCompanies = async (req, res, next) => {
   try {
     const companies = await prisma_default.company.findMany({
@@ -11547,10 +11554,7 @@ var getAllUsers = async (req, res, next) => {
       orderBy: { createdAt: "desc" }
     });
     const shaped = users.map(({ candidateProfile, ...user }) => {
-      const data = candidateProfile?.cvBuilderData;
-      const builderFilled2 = !!data && typeof data === "object" && Object.values(data).some(
-        (v) => Array.isArray(v) ? v.length > 0 : v !== null && v !== void 0 && v !== ""
-      );
+      const builderFilled2 = hasBuiltCv(candidateProfile?.cvBuilderData);
       return {
         ...user,
         candidateProfile: candidateProfile ? {
@@ -12064,6 +12068,7 @@ var ADMIN_SCOPES = [
   "plans",
   "payments",
   "users",
+  "candidates",
   "jobs",
   "schedules",
   "emails",
@@ -12088,6 +12093,10 @@ var SCOPE_LABELS = {
   users: {
     label: "Comptes",
     description: "Voir, modifier, suspendre et supprimer des comptes. Ne permet jamais de cr\xE9er un administrateur."
+  },
+  candidates: {
+    label: "Candidats",
+    description: "Consulter les candidats, leurs coordonn\xE9es et o\xF9 ils ont postul\xE9. Lecture seule."
   },
   jobs: {
     label: "Offres",
@@ -12470,10 +12479,7 @@ var getUserDetail = async (req, res, next) => {
     });
     if (!user) return next(new AppError("Compte introuvable.", 404));
     const { candidateProfile, ...rest } = user;
-    const data = candidateProfile?.cvBuilderData;
-    const hasBuiltCv = !!data && typeof data === "object" && Object.values(data).some(
-      (v) => Array.isArray(v) ? v.length > 0 : v !== null && v !== void 0 && v !== ""
-    );
+    const builtCv = hasBuiltCv(candidateProfile?.cvBuilderData);
     let cvDerived = null;
     if (candidateProfile) {
       cvDerived = fromCvBuilder(candidateProfile.cvBuilderData);
@@ -12514,7 +12520,7 @@ var getUserDetail = async (req, res, next) => {
             ...candidateProfile,
             cvBuilderData: void 0,
             hasUploadedCv: Boolean(candidateProfile.resume),
-            hasBuiltCv
+            hasBuiltCv: builtCv
           } : null,
           /** Read from the CV, never written to the profile. */
           cvDerived,
@@ -12700,6 +12706,214 @@ var resetAdminPassword = async (req, res, next) => {
     res.status(200).json({
       status: "success",
       message: `Mot de passe de ${target.email} r\xE9initialis\xE9.`
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// server/controllers/adminCandidates.controller.ts
+init_prisma();
+var DEFAULT_LIMIT = 50;
+var MAX_LIMIT = 100;
+var COMPANIES_SHOWN = 4;
+var profileSelect = {
+  id: true,
+  userId: true,
+  headline: true,
+  bio: true,
+  phone: true,
+  city: true,
+  wilaya: true,
+  country: true,
+  skills: true,
+  yearsExperience: true,
+  currentJobTitle: true,
+  desiredSalary: true,
+  availableImmediately: true,
+  linkedinUrl: true,
+  githubUrl: true,
+  portfolioUrl: true,
+  resumeId: true,
+  cvBuilderData: true,
+  createdAt: true,
+  updatedAt: true,
+  /* Named field by field rather than included: an implicit include would
+     fetch the password hash with the rest and ship it to the browser. */
+  user: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      phone: true,
+      role: true,
+      status: true,
+      emailVerified: true,
+      createdAt: true,
+      deletedAt: true
+    }
+  },
+  resume: { select: { url: true, fileName: true } }
+};
+var shape2 = (p) => {
+  const { cvBuilderData, resumeId, resume, ...rest } = p;
+  return {
+    ...rest,
+    hasUploadedCv: Boolean(resumeId),
+    hasBuiltCv: hasBuiltCv(cvBuilderData),
+    resumeUrl: resume?.url ?? null,
+    resumeName: resume?.fileName ?? null
+  };
+};
+var listCandidates = async (req, res, next) => {
+  try {
+    const { q, wilaya, applied } = req.query;
+    const page = Math.max(1, Math.trunc(Number(req.query.page)) || 1);
+    const limitAsked = Math.trunc(Number(req.query.limit)) || DEFAULT_LIMIT;
+    const limit = Math.min(Math.max(limitAsked, 1), MAX_LIMIT);
+    const search = q?.trim();
+    const contains = search ? { contains: search, mode: "insensitive" } : void 0;
+    const where = {
+      ...contains ? {
+        OR: [
+          { user: { firstName: contains } },
+          { user: { lastName: contains } },
+          { user: { email: contains } },
+          { currentJobTitle: contains },
+          { headline: contains },
+          { city: contains }
+        ]
+      } : {},
+      ...wilaya ? { wilaya } : {},
+      /* "applied=yes" is the only filter worth having here: an administrator
+         opening this screen is usually chasing one application, and the
+         accounts that have never sent one are noise in that search. */
+      ...applied === "yes" ? { applications: { some: {} } } : {},
+      ...applied === "no" ? { applications: { none: {} } } : {}
+    };
+    const [total, profiles] = await Promise.all([
+      prisma_default.candidateProfile.count({ where }),
+      prisma_default.candidateProfile.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: (page - 1) * limit,
+        take: limit,
+        select: { ...profileSelect, _count: { select: { applications: true } } }
+      })
+    ]);
+    const ids = profiles.map((p) => p.id);
+    const applications = ids.length ? await prisma_default.application.findMany({
+      where: { candidateId: { in: ids } },
+      orderBy: { appliedAt: "desc" },
+      select: {
+        candidateId: true,
+        appliedAt: true,
+        job: { select: { company: { select: { id: true, name: true } } } }
+      }
+    }) : [];
+    const byCandidate = /* @__PURE__ */ new Map();
+    for (const a of applications) {
+      const entry = byCandidate.get(a.candidateId) ?? {
+        lastAppliedAt: a.appliedAt,
+        companies: []
+      };
+      const company = a.job?.company;
+      if (company && !entry.companies.some((c) => c.id === company.id)) {
+        entry.companies.push({ id: company.id, name: company.name });
+      }
+      byCandidate.set(a.candidateId, entry);
+    }
+    const candidates = profiles.map((p) => {
+      const { _count, ...profile } = p;
+      const seen = byCandidate.get(p.id);
+      const companies = seen?.companies ?? [];
+      return {
+        ...shape2(profile),
+        applicationCount: _count.applications,
+        lastAppliedAt: seen?.lastAppliedAt ?? null,
+        companyCount: companies.length,
+        companies: companies.slice(0, COMPANIES_SHOWN)
+      };
+    });
+    res.status(200).json({
+      status: "success",
+      results: candidates.length,
+      data: { candidates, total, page, limit, totalPages: Math.ceil(total / limit) || 1 }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+var getCandidate = async (req, res, next) => {
+  try {
+    const profile = await prisma_default.candidateProfile.findUnique({
+      where: { id: req.params.id },
+      select: {
+        ...profileSelect,
+        applications: {
+          orderBy: { appliedAt: "desc" },
+          select: {
+            id: true,
+            status: true,
+            appliedAt: true,
+            aiScore: true,
+            finalScore: true,
+            isPreselected: true,
+            preselectionStatus: true,
+            /* Where it went. The company comes off the offer rather than the
+               recruiter, because the offer is what the candidate answered —
+               a recruiter who has since moved company would otherwise make
+               the row name an employer that never received it. */
+            job: {
+              select: {
+                id: true,
+                title: true,
+                location: true,
+                wilaya: true,
+                type: true,
+                status: true,
+                company: { select: { id: true, name: true } }
+              }
+            },
+            interviews: {
+              where: { status: "SCHEDULED" },
+              orderBy: { scheduledAt: "asc" },
+              select: { id: true, scheduledAt: true, durationMinutes: true }
+            }
+          }
+        }
+      }
+    });
+    if (!profile) return next(new AppError("Candidat introuvable", 404));
+    const { applications, ...rest } = profile;
+    res.status(200).json({
+      status: "success",
+      data: {
+        candidate: {
+          ...shape2(rest),
+          applicationCount: applications.length,
+          applications
+        }
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+var listCandidateWilayas = async (_req, res, next) => {
+  try {
+    const rows = await prisma_default.candidateProfile.groupBy({
+      by: ["wilaya"],
+      where: { NOT: { wilaya: null } },
+      _count: { _all: true },
+      orderBy: { wilaya: "asc" }
+    });
+    res.status(200).json({
+      status: "success",
+      data: {
+        wilayas: rows.filter((r) => r.wilaya).map((r) => ({ wilaya: r.wilaya, count: r._count._all }))
+      }
     });
   } catch (err) {
     next(err);
@@ -13702,7 +13916,7 @@ var cvHighlights = (data) => {
 var builderFilled = (data) => !!data && typeof data === "object" && Object.values(data).some(
   (v) => Array.isArray(v) ? v.length > 0 : v !== null && v !== void 0 && v !== ""
 );
-var shape2 = (a) => {
+var shape3 = (a) => {
   const c = a.candidate;
   const highlights = cvHighlights(c.cvBuilderData);
   return {
@@ -13827,7 +14041,7 @@ var listByOffer = async (params) => {
   const byJob = /* @__PURE__ */ new Map();
   for (const a of applications) {
     const list = byJob.get(a.jobId) ?? [];
-    list.push(shape2(a));
+    list.push(shape3(a));
     byJob.set(a.jobId, list);
   }
   const offers = jobs.map((job) => {
@@ -13903,7 +14117,7 @@ var listCorporatePendingByOffer = async () => {
   const byJob = /* @__PURE__ */ new Map();
   for (const a of applications) {
     const list = byJob.get(a.jobId) ?? [];
-    list.push(shape2(a));
+    list.push(shape3(a));
     byJob.set(a.jobId, list);
   }
   const offers = jobs.map((job) => {
@@ -14243,6 +14457,9 @@ router7.get("/access", requireSuperAdmin, listAdminAccess);
 router7.get("/access/scopes", requireSuperAdmin, listAdminScopes);
 router7.patch("/access/:id", requireSuperAdmin, updateAdminAccess);
 router7.patch("/access/:id/password", requireSuperAdmin, resetAdminPassword);
+router7.get("/candidates", scope("candidates"), listCandidates);
+router7.get("/candidates/wilayas", scope("candidates"), listCandidateWilayas);
+router7.get("/candidates/:id", scope("candidates"), getCandidate);
 router7.get("/jobs", scope("jobs"), getAllJobsAdmin);
 router7.get("/jobs/:id/applications", scope("jobs"), getJobApplicationsAdmin);
 router7.patch("/jobs/:id", scope("jobs"), updateJobAdmin);

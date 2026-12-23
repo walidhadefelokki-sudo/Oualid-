@@ -32,6 +32,8 @@ const APPLICATION_STATUS: Record<AdminJobApplication["status"], { label: string;
   REVIEWING: { label: "En revue", style: "bg-blue-50 text-blue-600" },
   SHORTLISTED: { label: "Présélectionné", style: "bg-emerald-50 text-emerald-600" },
   INTERVIEW: { label: "Entretien", style: "bg-violet-50 text-violet-600" },
+  /* Retained, and the process continues — not a hire. */
+  ACCEPTED: { label: "Retenu", style: "bg-emerald-50 text-emerald-700" },
   HIRED: { label: "Recruté", style: "bg-emerald-100 text-emerald-700" },
   REJECTED: { label: "Refusé", style: "bg-red-50 text-red-500" },
 };

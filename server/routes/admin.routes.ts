@@ -1,6 +1,7 @@
 import { Router } from "express";
 import * as adminController from "../controllers/admin.controller";
 import * as adminManage from "../controllers/adminManage.controller";
+import * as adminCandidates from "../controllers/adminCandidates.controller";
 import * as schedule from "../controllers/schedule.controller";
 import * as adminEmail from "../controllers/adminEmail.controller";
 import * as freelanceModeration from "../controllers/freelanceModeration.controller";
@@ -65,6 +66,13 @@ router.get("/access/scopes", requireSuperAdmin, adminManage.listAdminScopes);
 router.patch("/access/:id", requireSuperAdmin, adminManage.updateAdminAccess);
 // For an administrator who is locked out. Audited; never your own account.
 router.patch("/access/:id/password", requireSuperAdmin, adminManage.resetAdminPassword);
+
+/* Candidates, and where each one has applied. Read-only: editing an
+   account stays on the Comptes routes, which are audited there. The literal
+   path is registered before "/candidates/:id" so it cannot be read as an id. */
+router.get("/candidates", scope("candidates"), adminCandidates.listCandidates);
+router.get("/candidates/wilayas", scope("candidates"), adminCandidates.listCandidateWilayas);
+router.get("/candidates/:id", scope("candidates"), adminCandidates.getCandidate);
 
 // Job offers
 router.get("/jobs", scope("jobs"), adminManage.getAllJobsAdmin);

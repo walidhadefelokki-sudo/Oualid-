@@ -18,6 +18,7 @@ export const ADMIN_SCOPES = [
   "plans",
   "payments",
   "users",
+  "candidates",
   "jobs",
   "schedules",
   "emails",
@@ -48,6 +49,11 @@ export const SCOPE_LABELS: Record<AdminScope, { label: string; description: stri
     label: "Comptes",
     description:
       "Voir, modifier, suspendre et supprimer des comptes. Ne permet jamais de créer un administrateur.",
+  },
+  candidates: {
+    label: "Candidats",
+    description:
+      "Consulter les candidats, leurs coordonnées et où ils ont postulé. Lecture seule.",
   },
   jobs: {
     label: "Offres",

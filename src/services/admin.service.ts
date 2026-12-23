@@ -81,7 +81,16 @@ export interface AdminJob {
 
 export interface AdminJobApplication {
   id: string;
-  status: "PENDING" | "REVIEWING" | "SHORTLISTED" | "INTERVIEW" | "HIRED" | "REJECTED";
+  /* ACCEPTED was missing here while the enum already had it, so an
+     accepted application reached the admin screens as a raw "ACCEPTED". */
+  status:
+    | "PENDING"
+    | "REVIEWING"
+    | "SHORTLISTED"
+    | "INTERVIEW"
+    | "ACCEPTED"
+    | "HIRED"
+    | "REJECTED";
   appliedAt: string;
   finalScore: number | null;
   /** The AI's match between this CV and the offer, 0-100. Null until analysed. */
@@ -137,6 +146,90 @@ export interface CorporatePendingApplication {
   candidate: { user: { firstName?: string; lastName?: string; email: string } };
 }
 
+/* ------------------------------------------------------------ candidates --
+ * Everything the platform holds on one job seeker, and where their
+ * applications went. Read-only: the Comptes screen owns the edits.
+ */
+
+export interface AdminCandidateUser {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  email: string;
+  phone: string | null;
+  role: AdminRole;
+  status: AdminAccountStatus;
+  emailVerified: boolean;
+  createdAt: string;
+  deletedAt: string | null;
+}
+
+export interface AdminCandidate {
+  /** The candidate profile's id — what an application points at. */
+  id: string;
+  /** The account's id, for the Comptes screen. */
+  userId: string;
+  user: AdminCandidateUser;
+  headline: string | null;
+  bio: string | null;
+  phone: string | null;
+  city: string | null;
+  wilaya: string | null;
+  country: string | null;
+  skills: string[];
+  yearsExperience: number | null;
+  currentJobTitle: string | null;
+  desiredSalary: number | null;
+  availableImmediately: boolean;
+  linkedinUrl: string | null;
+  githubUrl: string | null;
+  portfolioUrl: string | null;
+  hasUploadedCv: boolean;
+  hasBuiltCv: boolean;
+  resumeUrl: string | null;
+  resumeName: string | null;
+  createdAt: string;
+  updatedAt: string;
+  applicationCount: number;
+  lastAppliedAt: string | null;
+  /** How many distinct employers, including the ones `companies` omits. */
+  companyCount: number;
+  companies: Array<{ id: string; name: string }>;
+}
+
+export interface AdminCandidateApplication {
+  id: string;
+  status: AdminJobApplication["status"];
+  appliedAt: string;
+  aiScore: number | null;
+  finalScore: number | null;
+  isPreselected: boolean;
+  preselectionStatus: string;
+  job: {
+    id: string;
+    title: string;
+    location: string | null;
+    wilaya: string | null;
+    type: string | null;
+    status: AdminJobStatus;
+    company: { id: string; name: string } | null;
+  } | null;
+  interviews: Array<{ id: string; scheduledAt: string; durationMinutes: number | null }>;
+}
+
+export interface AdminCandidateDetail
+  extends Omit<AdminCandidate, "companies" | "companyCount" | "lastAppliedAt"> {
+  applications: AdminCandidateApplication[];
+}
+
+export interface AdminCandidatePage {
+  candidates: AdminCandidate[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
 export const adminService = {
   getStats: async (): Promise<AdminStats> => {
     const { data } = await api.get("/admin/stats");
@@ -177,6 +270,39 @@ export const adminService = {
   getUsers: async (params?: { role?: string; status?: string }) => {
     const { data } = await api.get("/admin/users", { params });
     return data.data.users;
+  },
+
+  /* -------------------------------------------------------- candidates -- */
+
+  /**
+   * One page of candidates, each with how many applications they have sent
+   * and which employers received them.
+   *
+   * Paged server-side rather than filtered in the browser: this list grows
+   * with every registration, and the employers behind each row are a second
+   * query the server would rather run once per page than once per row.
+   */
+  getCandidates: async (params?: {
+    q?: string;
+    wilaya?: string;
+    applied?: "yes" | "no";
+    page?: number;
+    limit?: number;
+  }): Promise<AdminCandidatePage> => {
+    const { data } = await api.get("/admin/candidates", { params });
+    return data.data;
+  },
+
+  /** One candidate, with every application and where it went. */
+  getCandidate: async (id: string): Promise<AdminCandidateDetail> => {
+    const { data } = await api.get(`/admin/candidates/${id}`);
+    return data.data.candidate;
+  },
+
+  /** The wilayas candidates are actually in, with how many in each. */
+  getCandidateWilayas: async (): Promise<Array<{ wilaya: string; count: number }>> => {
+    const { data } = await api.get("/admin/candidates/wilayas");
+    return data.data.wilayas;
   },
 
   updateUserStatus: async (id: string, status: string) => {

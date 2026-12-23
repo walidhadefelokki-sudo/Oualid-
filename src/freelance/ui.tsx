@@ -1,16 +1,25 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import {
+  ArrowLeft,
+  ArrowRight,
   BadgeCheck,
+  Camera,
+  Clapperboard,
+  CodeXml,
   Cpu,
   Factory,
   GraduationCap,
   HardHat,
+  Headset,
   HeartPulse,
   Inbox,
   Landmark,
+  Languages,
   Loader2,
   MapPin,
+  Megaphone,
+  Palette,
   Palmtree,
   ShoppingBag,
   Star,
@@ -19,7 +28,13 @@ import {
 import logoNavy from "../assets/logo-v2.png";
 import logoPale from "../assets/logo2-v2.png";
 import { useI18n } from "./i18n";
-import type { FreelancerCard, ProjectCard, ServiceCard } from "./freelance.service";
+import { categoryLabel } from "./taxonomy";
+import type {
+  FreelancerCard,
+  MarketplaceCategory,
+  ProjectCard,
+  ServiceCard,
+} from "./freelance.service";
 
 /**
  * The marketplace's charte graphique, as components.
@@ -356,6 +371,15 @@ export function Tabs<T extends string>({
  * is shown as itself, since that is the other way the field gets used.
  */
 const CATEGORY_ICONS: Record<string, React.ComponentType<{ size?: number | string }>> = {
+  /* The marketplace's eight sectors. */
+  Camera,
+  Clapperboard,
+  CodeXml,
+  Headset,
+  Languages,
+  Megaphone,
+  Palette,
+  /* Recruitment's domains, which share this table. */
   Cpu,
   Factory,
   GraduationCap,
@@ -387,6 +411,105 @@ export const CategoryIcon: React.FC<{ name?: string | null; size?: number }> = (
   }
 
   return <Tag size={size} aria-hidden="true" />;
+};
+
+/* -------------------------------------------------------------------------- */
+/*                                category card                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One sector, with the services sold inside it.
+ *
+ * The canvas's card: a navy rail carrying the sector's icon, the title beside
+ * it under a peach circle, and the services as chips. It is mirrored by
+ * logical order rather than by a left/right class — the body comes first in
+ * the DOM, so the rail sits on the trailing edge in Arabic and in French
+ * without a second rule.
+ *
+ * Deliberately not one big link. Each chip goes to its own service, which a
+ * stretched overlay on the title would swallow; the title and the arrow are a
+ * single link instead, so the sector is one tab stop and the arrow is not
+ * announced twice.
+ *
+ * "Voir plus" really shows more. The canvas puts that chip on a truncated
+ * list, and a chip labelled "show more" that navigates somewhere else is a
+ * small lie told at the exact moment someone is looking for something.
+ */
+export const CategoryCard: React.FC<{
+  category: MarketplaceCategory;
+  /** How many services to show before the "voir plus" chip. */
+  max?: number;
+}> = ({ category, max = 4 }) => {
+  const { t, lang, isRTL } = useI18n();
+  const [expanded, setExpanded] = React.useState(false);
+
+  const services = category.subcategories;
+  const shown = expanded ? services : services.slice(0, max);
+  const hidden = services.length - shown.length;
+  const Arrow = isRTL ? ArrowLeft : ArrowRight;
+
+  const chip = "inline-flex rounded-full px-3 py-1.5 text-[13px] font-bold transition-colors";
+
+  return (
+    <div className="flex overflow-hidden rounded-tile bg-surface transition-shadow hover:shadow-[0_8px_30px_rgba(23,62,125,0.10)]">
+      <div className="flex min-w-0 flex-1 flex-col gap-3 p-5">
+        <h3 className="text-lg font-bold leading-snug">
+          <Link
+            to={`/recherche?category=${category.slug}`}
+            className="flex items-start gap-3 text-primary hover:underline"
+          >
+            <span className="min-w-0 flex-1 break-words">
+              {categoryLabel(category.slug, lang, category.name)}
+            </span>
+            <span
+              aria-hidden="true"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-secondary text-ink"
+            >
+              <Arrow size={18} />
+            </span>
+          </Link>
+        </h3>
+
+        {services.length > 0 ? (
+          <ul className="flex list-none flex-wrap gap-2 p-0">
+            {shown.map((s) => (
+              <li key={s.id}>
+                <Link
+                  to={`/recherche?category=${s.slug}`}
+                  className={`${chip} bg-tint-blue text-primary hover:bg-line`}
+                >
+                  {categoryLabel(s.slug, lang, s.name)}
+                </Link>
+              </li>
+            ))}
+
+            {hidden > 0 && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setExpanded(true)}
+                  className={`${chip} bg-secondary text-ink hover:bg-secondary/80`}
+                >
+                  {t("category.more")}
+                </button>
+              </li>
+            )}
+          </ul>
+        ) : (
+          <p className="text-[13px] text-muted">
+            {category.serviceCount} {t("home.servicesCount")}
+          </p>
+        )}
+      </div>
+
+      <div
+        className="grid w-16 shrink-0 place-items-center bg-primary text-white sm:w-20"
+        aria-hidden="true"
+      >
+        <CategoryIcon name={category.icon} size={30} />
+      </div>
+    </div>
+  );
 };
 
 /* -------------------------------------------------------------------------- */
@@ -450,25 +573,31 @@ export const Section: React.FC<{
   action?: { to: string; label: string };
   children: React.ReactNode;
   className?: string;
-}> = ({ title, lede, action, children, className = "" }) => (
-  <section className={"max-w-7xl mx-auto px-4 sm:px-8 pt-12 sm:pt-16 " + className}>
-    <div className="flex flex-wrap items-end justify-between gap-4 mb-7">
-      <div>
-        <h2 className="text-2xl sm:text-4xl font-bold text-primary">{title}</h2>
-        {lede && <p className="mt-2 text-[15px] text-muted">{lede}</p>}
+}> = ({ title, lede, action, children, className = "" }) => {
+  /* The arrow points the way the page reads: "←" is forward in Arabic. A
+     glyph is not mirrored by `dir` the way a layout is. */
+  const { isRTL } = useI18n();
+
+  return (
+    <section className={"max-w-7xl mx-auto px-4 sm:px-8 pt-12 sm:pt-16 " + className}>
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-7">
+        <div>
+          <h2 className="text-2xl sm:text-4xl font-bold text-primary">{title}</h2>
+          {lede && <p className="mt-2 text-[15px] text-muted">{lede}</p>}
+        </div>
+        {action && (
+          <Link
+            to={action.to}
+            className="shrink-0 text-[15px] font-bold text-primary hover:underline"
+          >
+            {action.label} {isRTL ? "←" : "→"}
+          </Link>
+        )}
       </div>
-      {action && (
-        <Link
-          to={action.to}
-          className="shrink-0 text-[15px] font-bold text-primary hover:underline"
-        >
-          {action.label} →
-        </Link>
-      )}
-    </div>
-    {children}
-  </section>
-);
+      {children}
+    </section>
+  );
+};
 
 /** The heading of a dashboard screen: title, one line, one action. */
 export const PageHead: React.FC<{

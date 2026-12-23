@@ -1,10 +1,14 @@
 /**
  * Development fixtures for the freelance marketplace.
  *
- * Sectors, credit packs and plans only — the things an admin would configure
- * before launch, not invented services, ratings or users. The brief forbids
- * fabricated marketplace content, so an empty marketplace stays empty and
- * the pages show their empty states.
+ * The service catalogue, credit packs and plans only — the things an admin
+ * would configure before launch, not invented listings, ratings or users. The
+ * brief forbids fabricated marketplace content, so an empty marketplace stays
+ * empty and the pages show their empty states.
+ *
+ * The catalogue itself is configuration, not content: the sectors and the
+ * services sold inside them come from the client's canvas and live in
+ * `src/freelance/taxonomy.ts`, which the marketplace pages read too.
  *
  * Prices are the PDF's opening proposals, which it is explicit are figures
  * to test rather than market data. They live here as seed values precisely
@@ -15,19 +19,10 @@
  * Idempotent: upserts by a natural key, so running it twice changes nothing.
  */
 import { PrismaClient } from "@prisma/client";
+import { MARKETPLACE_TAXONOMY } from "../src/freelance/taxonomy";
 
 const prisma = new PrismaClient();
 
-const SECTORS = [
-  { name: "Technologie & IT", slug: "technologie-it" },
-  { name: "Design & Création", slug: "design-creation" },
-  { name: "Rédaction & Traduction", slug: "redaction-traduction" },
-  { name: "Marketing & Ventes", slug: "marketing-ventes" },
-  { name: "Vidéo & Audio", slug: "video-audio" },
-  { name: "Finance & Comptabilité", slug: "finance-comptabilite" },
-  { name: "Éducation & Formation", slug: "education-formation" },
-  { name: "Services aux entreprises", slug: "services-entreprises" },
-];
 
 const PACKS = [
   { name: "50 crédits", credits: 50, price: 1000, position: 1 },
@@ -85,16 +80,63 @@ const SETTINGS = [
 ];
 
 const main = async () => {
-  // Keyed on name, not slug: JobCategory.name is unique and the recruitment
-  // side already seeded several of these under different slugs. Matching on
-  // slug would try to create a duplicate name and fail.
-  for (const s of SECTORS) {
-    const existing = await prisma.jobCategory.findUnique({ where: { name: s.name } });
-    if (existing) continue;
-    await prisma.jobCategory.create({ data: s });
+  /*
+   * Sectors and the services inside them.
+   *
+   * Matched on slug, which is the stable key and what `?category=` carries.
+   * A sector that already exists keeps its own `name`: those rows are shared
+   * with recruitment, where "Technologie & IT" is the right label above a job
+   * board, and the marketplace relabels them in `src/freelance/taxonomy.ts`
+   * rather than renaming the row out from under it.
+   *
+   * `name` is unique across the whole table, so the lookup falls back to it.
+   * Otherwise a service an admin had already created by hand under the same
+   * name would fail its create and abort the seed halfway.
+   */
+  let created = 0;
+  for (const sector of MARKETPLACE_TAXONOMY) {
+    let parent = await prisma.jobCategory.findFirst({
+      where: { OR: [{ slug: sector.slug }, { name: sector.fr }] },
+    });
+
+    if (!parent) {
+      parent = await prisma.jobCategory.create({
+        data: { slug: sector.slug, name: sector.fr, icon: sector.icon ?? null },
+      });
+      created += 1;
+    } else if (sector.icon && parent.icon !== sector.icon) {
+      // The icon is the marketplace's to set: the job board keys its own
+      // landing grid on the slug and never reads this column.
+      parent = await prisma.jobCategory.update({
+        where: { id: parent.id },
+        data: { icon: sector.icon },
+      });
+    }
+
+    for (const service of sector.children ?? []) {
+      const existing = await prisma.jobCategory.findFirst({
+        where: { OR: [{ slug: service.slug }, { name: service.fr }] },
+      });
+
+      if (!existing) {
+        await prisma.jobCategory.create({
+          data: { slug: service.slug, name: service.fr, parentId: parent.id },
+        });
+        created += 1;
+      } else if (existing.parentId !== parent.id) {
+        await prisma.jobCategory.update({
+          where: { id: existing.id },
+          data: { parentId: parent.id },
+        });
+      }
+    }
   }
-  const sectorCount = await prisma.jobCategory.count();
-  console.log(`${sectorCount} secteurs au total`);
+
+  const sectorCount = await prisma.jobCategory.count({ where: { parentId: null } });
+  const serviceCount = await prisma.jobCategory.count({ where: { NOT: { parentId: null } } });
+  console.log(
+    `${sectorCount} secteurs et ${serviceCount} services au catalogue (${created} créés)`
+  );
 
   for (const p of PACKS) {
     const existing = await prisma.creditPack.findFirst({ where: { credits: p.credits } });

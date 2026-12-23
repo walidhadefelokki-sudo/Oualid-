@@ -10,6 +10,12 @@ import { AppError } from "../middleware/error.middleware";
  * restricted to PUBLISHED jobs so a domain never advertises drafts or closed
  * postings. Categories with no jobs are still returned — the grid shows all
  * eight domains and lets the UI say "aucune offre" rather than hiding one.
+ *
+ * Top-level only. The table is shared with the freelance marketplace, which
+ * files the services sold in each sector ("Site WordPress", "Création de
+ * logo") under it as subcategories; those are marketplace services, not
+ * recruitment sectors, and listing them here would bury the eight domains
+ * under forty.
  */
 export const getAllCategories = async (
   _req: Request,
@@ -18,6 +24,7 @@ export const getAllCategories = async (
 ) => {
   try {
     const categories = await prisma.jobCategory.findMany({
+      where: { parentId: null },
       orderBy: { name: "asc" },
       select: {
         id: true,

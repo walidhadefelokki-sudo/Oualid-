@@ -4,6 +4,7 @@ import { Loader2, Send } from "lucide-react";
 import api from "../../../services/api";
 import freelanceService, { MarketplaceCategory } from "../../freelance.service";
 import { Card, ErrorState, FIELD, Loading, btn } from "../../ui";
+import { categoryLabel, marketplaceSectors } from "../../taxonomy";
 
 /**
  * Publishing a project, for a client.
@@ -58,7 +59,9 @@ const ProjectEditor: React.FC = () => {
 
     const start = async () => {
       try {
-        const cats = await freelanceService.getCategories();
+        const cats = marketplaceSectors(await freelanceService.getCategories(), {
+          keepEmpty: true,
+        });
         if (!cancelled) setCategories(cats);
 
         let current = id;
@@ -205,11 +208,26 @@ const ProjectEditor: React.FC = () => {
               className={field}
             >
               <option value="">—</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
+              {/* Grouped, so a listing can be filed under the service it
+                  really is ("Site WordPress") and not only its sector, which
+                  stays selectable for work that spans several. French
+                  throughout: the workspace is written in one language. */}
+              {categories.map((c) =>
+                c.subcategories.length === 0 ? (
+                  <option key={c.id} value={c.id}>
+                    {categoryLabel(c.slug, "fr", c.name)}
+                  </option>
+                ) : (
+                  <optgroup key={c.id} label={categoryLabel(c.slug, "fr", c.name)}>
+                    <option value={c.id}>{categoryLabel(c.slug, "fr", c.name)}</option>
+                    {c.subcategories.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {categoryLabel(s.slug, "fr", s.name)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )
+              )}
             </select>
           </label>
         </div>

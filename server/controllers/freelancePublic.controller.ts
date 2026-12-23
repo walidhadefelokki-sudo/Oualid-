@@ -23,6 +23,19 @@ const paging = (req: Request) => {
   return { skip: (page - 1) * size, take: size, page, size };
 };
 
+/**
+ * Match a sector, or any of the services sold inside it.
+ *
+ * The taxonomy is two levels deep: "Développement web et applications" holds
+ * "Site WordPress", "Page de destination" and so on, and a freelance files a
+ * listing under whichever of the two fits. Matching the slug alone would
+ * make the sector's own card return nothing, because every listing under it
+ * is filed one level down. A service slug still matches only itself.
+ */
+const categoryWhere = (slug: string) => ({
+  category: { OR: [{ slug }, { parent: { slug } }] },
+});
+
 /** A service is discoverable only while it is live. */
 const publishedServiceWhere = () => ({
   status: "PUBLISHED" as const,
@@ -30,11 +43,19 @@ const publishedServiceWhere = () => ({
 });
 
 /**
- * Sectors, with how many live services each holds.
+ * Sectors, each with the services sold inside it and how many live listings
+ * sit under the whole sector.
  *
  * Counted here rather than reusing /api/categories, which counts job offers.
  * Showing a recruitment number on a marketplace page would be a wrong number
  * presented confidently.
+ *
+ * The count adds the subcategories' own listings to the sector's, because a
+ * listing is filed under one or the other and the card speaks for both. The
+ * sector's name is not returned translated: `name` is the recruitment label
+ * these shared rows carry, and the marketplace relabels it from the slug in
+ * `src/freelance/taxonomy.ts`. Sending it is still worth it — a category an
+ * admin adds later is not in that list, and the name is what it falls back on.
  */
 export const listCategories = async (_req: Request, res: Response, next: NextFunction) => {
   try {
@@ -49,7 +70,12 @@ export const listCategories = async (_req: Request, res: Response, next: NextFun
         icon: true,
         children: {
           orderBy: { name: "asc" },
-          select: { id: true, name: true, slug: true },
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            _count: { select: { services: { where: publishedServiceWhere() } } },
+          },
         },
         _count: { select: { services: { where: publishedServiceWhere() } } },
       },
@@ -64,8 +90,9 @@ export const listCategories = async (_req: Request, res: Response, next: NextFun
           slug: c.slug,
           description: c.description,
           icon: c.icon,
-          subcategories: c.children,
-          serviceCount: c._count.services,
+          subcategories: c.children.map(({ id, name, slug }) => ({ id, name, slug })),
+          serviceCount:
+            c._count.services + c.children.reduce((n, child) => n + child._count.services, 0),
         })),
       },
     });
@@ -123,7 +150,7 @@ export const listServices = async (req: Request, res: Response, next: NextFuncti
             ],
           }
         : {}),
-      ...(category ? { category: { slug: category } } : {}),
+      ...(category ? categoryWhere(category) : {}),
       ...(Object.keys(packageFilter).length ? { packages: { some: packageFilter } } : {}),
       ...(Object.keys(freelancerFilter).length ? { freelancer: freelancerFilter } : {}),
     };
@@ -237,7 +264,7 @@ export const listProjects = async (req: Request, res: Response, next: NextFuncti
             ],
           }
         : {}),
-      ...(category ? { category: { slug: category } } : {}),
+      ...(category ? categoryWhere(category) : {}),
       ...(wilaya ? { wilaya } : {}),
       ...(remote === "true" ? { remote: true } : {}),
       ...(minBudget ? { budgetMax: { gte: Number(minBudget) } } : {}),
@@ -329,7 +356,7 @@ export const listFreelancers = async (req: Request, res: Response, next: NextFun
             ],
           }
         : {}),
-      ...(category ? { category: { slug: category } } : {}),
+      ...(category ? categoryWhere(category) : {}),
       ...(wilaya ? { wilaya } : {}),
       ...(level ? { level: level as never } : {}),
       ...(language ? { languages: { has: language as never } } : {}),

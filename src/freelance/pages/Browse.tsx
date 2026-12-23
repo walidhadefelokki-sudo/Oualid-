@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { Search } from "lucide-react";
 import { useI18n } from "../i18n";
 import { WILAYAS } from "../../constants";
@@ -10,9 +10,9 @@ import freelanceService, {
   ProjectCard,
   ServiceCard,
 } from "../freelance.service";
+import { categoryLabel, marketplaceSectors } from "../taxonomy";
 import {
-  Card,
-  CategoryIcon,
+  CategoryCard,
   EmptyState,
   ErrorState,
   FreelancerTile,
@@ -21,7 +21,6 @@ import {
   ProjectTile,
   ServiceTile,
   Wrap,
-  btn,
 } from "../ui";
 
 /**
@@ -78,7 +77,7 @@ const Pager: React.FC<{
 };
 
 const Browse: React.FC<{ kind: Kind; title: string }> = ({ kind, title }) => {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [params, setParams] = useSearchParams();
 
   const [categories, setCategories] = useState<MarketplaceCategory[]>([]);
@@ -94,7 +93,7 @@ const Browse: React.FC<{ kind: Kind; title: string }> = ({ kind, title }) => {
   useEffect(() => {
     freelanceService
       .getCategories()
-      .then(setCategories)
+      .then((c) => setCategories(marketplaceSectors(c)))
       .catch(() => setCategories([]));
   }, []);
 
@@ -185,11 +184,24 @@ const Browse: React.FC<{ kind: Kind; title: string }> = ({ kind, title }) => {
             className={picker}
           >
             <option value="">{t("home.categories")}</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.slug}>
-                {c.name}
-              </option>
-            ))}
+            {/* A sector and the services under it as one group each: picking
+                the sector filters the whole group, a service only itself. */}
+            {categories.map((c) =>
+              c.subcategories.length === 0 ? (
+                <option key={c.id} value={c.slug}>
+                  {categoryLabel(c.slug, lang, c.name)}
+                </option>
+              ) : (
+                <optgroup key={c.id} label={categoryLabel(c.slug, lang, c.name)}>
+                  <option value={c.slug}>{categoryLabel(c.slug, lang, c.name)}</option>
+                  {c.subcategories.map((s) => (
+                    <option key={s.id} value={s.slug}>
+                      {categoryLabel(s.slug, lang, s.name)}
+                    </option>
+                  ))}
+                </optgroup>
+              )
+            )}
           </select>
         </label>
 
@@ -261,7 +273,7 @@ export const Categories: React.FC = () => {
     setFailed(false);
     freelanceService
       .getCategories()
-      .then(setCategories)
+      .then((c) => setCategories(marketplaceSectors(c)))
       .catch(() => setFailed(true));
   };
 
@@ -278,47 +290,11 @@ export const Categories: React.FC = () => {
       ) : categories.length === 0 ? (
         <EmptyState message={t("empty.categories")} />
       ) : (
-        <Grid className="grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+        /* Every service, not the first four: this page is the index, and
+           the chip that hides the rest belongs on the home page's digest. */
+        <Grid className="grid-cols-1 lg:grid-cols-2">
           {categories.map((c) => (
-            <Card key={c.id} className="flex flex-col gap-3">
-              <div className="flex items-center gap-3">
-                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-chip bg-tint-blue text-primary">
-                  <CategoryIcon name={c.icon} size={20} />
-                </span>
-                <Link
-                  to={`/recherche?category=${c.slug}`}
-                  className="min-w-0 break-words text-lg font-bold text-primary hover:underline"
-                >
-                  {c.name}
-                </Link>
-              </div>
-
-              {c.description && (
-                <p className="break-words text-sm leading-relaxed text-body">{c.description}</p>
-              )}
-
-              {c.subcategories.length > 0 && (
-                <ul className="flex list-none flex-wrap gap-2 p-0">
-                  {c.subcategories.map((s) => (
-                    <li key={s.id}>
-                      <Link
-                        to={`/recherche?category=${s.slug}`}
-                        className="inline-flex rounded-full bg-ground px-3 py-1.5 text-xs font-bold text-primary hover:bg-line"
-                      >
-                        {s.name}
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              <Link
-                to={`/recherche?category=${c.slug}`}
-                className={btn("ghost", "mt-auto self-start")}
-              >
-                {c.serviceCount} {t("home.servicesCount")}
-              </Link>
-            </Card>
+            <CategoryCard key={c.id} category={c} max={Infinity} />
           ))}
         </Grid>
       )}

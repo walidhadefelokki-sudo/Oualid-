@@ -15,7 +15,10 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["server/**/*.test.ts"],
+    // The marketplace taxonomy is plain data with a little logic over it
+    // and no DOM, so it runs here rather than needing a browser environment
+    // of its own.
+    include: ["server/**/*.test.ts", "src/freelance/**/*.test.ts"],
     // Serial: these tests share one database and several deliberately
     // provoke write conflicts. Parallel files would produce failures that
     // say nothing about the code.

@@ -3769,6 +3769,7 @@ init_prisma();
 var getAllCategories = async (_req, res, next) => {
   try {
     const categories = await prisma_default.jobCategory.findMany({
+      where: { parentId: null },
       orderBy: { name: "asc" },
       select: {
         id: true,
@@ -3862,6 +3863,9 @@ var paging = (req) => {
   const size = Math.min(MAX_PAGE_SIZE, Math.max(1, Number(req.query.limit) || PAGE_SIZE));
   return { skip: (page - 1) * size, take: size, page, size };
 };
+var categoryWhere = (slug) => ({
+  category: { OR: [{ slug }, { parent: { slug } }] }
+});
 var publishedServiceWhere = () => ({
   status: "PUBLISHED",
   OR: [{ expiresAt: null }, { expiresAt: { gt: /* @__PURE__ */ new Date() } }]
@@ -3879,7 +3883,12 @@ var listCategories = async (_req, res, next) => {
         icon: true,
         children: {
           orderBy: { name: "asc" },
-          select: { id: true, name: true, slug: true }
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            _count: { select: { services: { where: publishedServiceWhere() } } }
+          }
         },
         _count: { select: { services: { where: publishedServiceWhere() } } }
       }
@@ -3893,8 +3902,8 @@ var listCategories = async (_req, res, next) => {
           slug: c.slug,
           description: c.description,
           icon: c.icon,
-          subcategories: c.children,
-          serviceCount: c._count.services
+          subcategories: c.children.map(({ id, name: name2, slug }) => ({ id, name: name2, slug })),
+          serviceCount: c._count.services + c.children.reduce((n, child) => n + child._count.services, 0)
         }))
       }
     });
@@ -3938,7 +3947,7 @@ var listServices = async (req, res, next) => {
           { description: { contains: q, mode: "insensitive" } }
         ]
       } : {},
-      ...category ? { category: { slug: category } } : {},
+      ...category ? categoryWhere(category) : {},
       ...Object.keys(packageFilter).length ? { packages: { some: packageFilter } } : {},
       ...Object.keys(freelancerFilter).length ? { freelancer: freelancerFilter } : {}
     };
@@ -4027,7 +4036,7 @@ var listProjects = async (req, res, next) => {
           { description: { contains: q, mode: "insensitive" } }
         ]
       } : {},
-      ...category ? { category: { slug: category } } : {},
+      ...category ? categoryWhere(category) : {},
       ...wilaya ? { wilaya } : {},
       ...remote === "true" ? { remote: true } : {},
       ...minBudget ? { budgetMax: { gte: Number(minBudget) } } : {},
@@ -4106,7 +4115,7 @@ var listFreelancers = async (req, res, next) => {
           { bio: { contains: q, mode: "insensitive" } }
         ]
       } : {},
-      ...category ? { category: { slug: category } } : {},
+      ...category ? categoryWhere(category) : {},
       ...wilaya ? { wilaya } : {},
       ...level ? { level } : {},
       ...language ? { languages: { has: language } } : {},

@@ -9,10 +9,11 @@ import freelanceService, {
   ProjectCard,
   ServiceCard,
 } from "../freelance.service";
+import { marketplaceSectors } from "../taxonomy";
 import {
   Badge,
   Card,
-  CategoryIcon,
+  CategoryCard,
   EmptyState,
   ErrorState,
   FreelancerTile,
@@ -46,9 +47,6 @@ const POPULAR = [
   "Community management",
 ];
 
-/** The tints cycle so a row of categories is not one flat colour. */
-const TINTS = ["bg-tint-blue", "bg-tint-orange", "bg-tint-green", "bg-tint-purple"];
-
 const Home: React.FC = () => {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -70,7 +68,9 @@ const Home: React.FC = () => {
       freelanceService.getFreelancers({ limit: 8 }),
     ])
       .then(([c, s, p, f]) => {
-        setCategories(c);
+        // Trimmed and ordered for the marketplace: the endpoint answers for
+        // the whole shared sector table, this page speaks for the canvas.
+        setCategories(marketplaceSectors(c));
         setServices(s.items);
         setProjects(p.items);
         setFreelancers(f.items);
@@ -185,32 +185,9 @@ const Home: React.FC = () => {
             ) : categories.length === 0 ? (
               <EmptyState message={t("empty.categories")} />
             ) : (
-              <Grid className="grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-                {categories.map((c, i) => (
-                  <Link
-                    key={c.id}
-                    to={`/recherche?category=${c.slug}`}
-                    className="flex min-h-24 items-center gap-4 rounded-tile bg-surface p-6 transition-shadow hover:shadow-[0_8px_30px_rgba(23,62,125,0.10)]"
-                  >
-                    <span
-                      className={`grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-chip text-primary ${
-                        TINTS[i % TINTS.length]
-                      }`}
-                    >
-                      <CategoryIcon name={c.icon} />
-                    </span>
-                    <span className="flex min-w-0 flex-col gap-1">
-                      <span className="break-words font-bold text-primary">{c.name}</span>
-                      <span className="break-words text-[13px] text-muted">
-                        {c.subcategories.length > 0
-                          ? c.subcategories
-                              .slice(0, 3)
-                              .map((s) => s.name)
-                              .join(", ")
-                          : `${c.serviceCount} ${t("home.servicesCount")}`}
-                      </span>
-                    </span>
-                  </Link>
+              <Grid className="grid-cols-1 lg:grid-cols-2">
+                {categories.map((c) => (
+                  <CategoryCard key={c.id} category={c} />
                 ))}
               </Grid>
             )}
